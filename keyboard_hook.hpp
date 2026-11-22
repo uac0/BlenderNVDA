@@ -86,20 +86,51 @@ inline LRESULT CALLBACK BlenderKeyboardProc(int code, WPARAM wParam, LPARAM lPar
                 return CallNextHookEx(g_keyboardHook, code, wParam, lParam);
             }
 
-            // 2. If a Dialog Popup (e.g. N "Координаты От и До" or F9 Operator props) is open:
+            // 2. If a Dialog Popup (e.g. N "Координаты От и До", L "Метка", or F9 Operator props) is open:
             if (inDialogPopup) {
-                if (wParam == VK_RETURN || (wParam == VK_SPACE && !IsEditingTextNow() && !ctrlDown)) {
+                bool editingNow = IsEditingTextNow();
+                if (wParam == VK_RETURN || (wParam == VK_SPACE && !editingNow && !ctrlDown)) {
                     NvdaSpeechEngine::Instance().CancelSpeechAndResetFocus();
-                    if (wParam == VK_RETURN && IsEditingTextNow()) {
-                        // Commit typed value inside the active number/text box.
+                    if (wParam == VK_RETURN && editingNow) {
+                        // Commit typed value inside the active number/text box in stage 2 (wm_event_do_handlers),
+                        // and move dialog focus to the "ДА" (OK) button.
+                        // If the dialog has only 1 input field (like L "Метка"), automatically confirm "ДА" on Enter key release!
                         g_isEditingText.store(false);
+                        g_lastEditDrawTick.store(0);
+                        int editFieldCount = 0;
+                        bool foundConfirm = false;
+                        {
+                            std::lock_guard<std::mutex> lock(g_navMutex);
+                            for (const auto& b : g_popupButtons) {
+                                if (IsTextOrNumberEditButton(b.butType)) {
+                                    ++editFieldCount;
+                                }
+                            }
+                            for (size_t i = 0; i < g_popupButtons.size(); ++i) {
+                                if (g_popupButtons[i].butType == BUT_TYPE_BUT) {
+                                    g_popupIdx = static_cast<int>(i);
+                                    g_lastFocusedButton = g_popupButtons[i];
+                                    g_hasLastFocusedButton.store(true);
+                                    foundConfirm = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (editFieldCount <= 1 && foundConfirm) {
+                            HWND hwnd = nullptr;
+                            if (FindMainThreadBlenderHwnd(hwnd) && hwnd != nullptr) {
+                                SetTimer(hwnd, 0x4E56, 45, nullptr);
+                            }
+                        } else {
+                            NvdaSpeechEngine::Instance().SpeakDirect("Ввод принят. Нажмите Enter для сохранения", true);
+                        }
                         return CallNextHookEx(g_keyboardHook, code, wParam, lParam);
                     } else {
                         ActivateCurrentZoneButton();
                         return 1;
                     }
                 }
-                if (!IsEditingTextNow() && !ctrlDown) {
+                if (!editingNow && !ctrlDown) {
                     if (wParam == VK_DOWN || wParam == VK_UP || wParam == VK_TAB) {
                         g_lastDialogDrawTick.store(now);
                         int dir = (wParam == VK_UP || (wParam == VK_TAB && shiftDown)) ? -1 : 1;
@@ -117,8 +148,11 @@ inline LRESULT CALLBACK BlenderKeyboardProc(int code, WPARAM wParam, LPARAM lPar
 
             if (zone == 0 && !inModalSpace) {
                 // Zone 0: 3D-сцена — pass all keys directly to Blender's native 3D View keymap!
-                if (!IsEditingTextNow() && !ctrlDown && !altDown) {
-                    if (wParam == 'G' || wParam == 'R' || wParam == 'S') {
+                if (!IsEditingTextNow()) {
+                    if (wParam == VK_RETURN) {
+                        g_transformActive.store(false);
+                    } else if (!altDown && (wParam == 'G' || wParam == 'R' || wParam == 'S' ||
+                                            wParam == 'E' || wParam == 'I' || wParam == 'B' || wParam == 'K')) {
                         g_transformActive.store(true);
                     }
                 }
@@ -188,12 +222,9 @@ inline LRESULT CALLBACK BlenderKeyboardProc(int code, WPARAM wParam, LPARAM lPar
                         return 1;
                     }
                 } else if (zone == 1) {
-                    // Zone 1: Список объектов сцены (Outliner)
-                    if (wParam == VK_DOWN || wParam == VK_UP) {
-                        int dir = (wParam == VK_DOWN) ? 1 : -1;
-                        StepButtonVector(g_outlinerButtons, g_outlinerIdx, dir, false);
-                        return 1;
-                    }
+                    // Zone 1: Список объектов сцены — pass Up/Down to Blender's 3D View keymap (ACCESS_OT_step_3d)
+                    // so Python cycles through all scene objects with full coordinates and dimensions.
+                    return CallNextHookEx(g_keyboardHook, code, wParam, lParam);
                 }
             }
         }

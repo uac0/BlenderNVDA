@@ -368,6 +368,12 @@ def _analyze_wire_bmesh(obj, bm_base, globe_mode, header, verts_w, min_w, max_w,
             + ". ".join(extra)
         )
 
+    if len(bm_base.edges) == 0:
+        if len(bm_base.verts) == 1:
+            v0 = bm_base.verts[0].co
+            return f"{header}: одиночная точка (1 вершина, 0 рёбер, 0 граней) в координатах X {_fmt_num(v0.x)}, Y {_fmt_num(v0.y)}, Z {_fmt_num(v0.z)} м"
+        return f"{header}: облако из {len(bm_base.verts)} отдельных вершин без рёбер и граней (габариты {_fmt_num(hx)} × {_fmt_num(hy)} × {_fmt_num(hz)} м)"
+
     parts = [f"{header}: габариты {_fmt_num(hx)} × {_fmt_num(hy)} × {_fmt_num(hz)} м"]
     centered = verts_w - np.array([center_w.x, center_w.y, center_w.z], dtype=np.float64)
     pca_pts = centered[::max(1, len(centered) // 12000)] if len(centered) > 12000 else centered
@@ -426,6 +432,11 @@ def _analyze_mesh_object(context, obj, globe_mode):
         else:
             sp_note = f"сплайнов: {len(splines)}, контрольных точек: {ctrl_cnt}"
 
+    if getattr(obj, "mode", None) == 'EDIT':
+        try:
+            obj.update_from_editmode()
+        except Exception:
+            pass
     depsgraph = context.evaluated_depsgraph_get()
     obj_eval = obj.evaluated_get(depsgraph)
     eval_mesh = None

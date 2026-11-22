@@ -1,4 +1,5 @@
 import os
+import re
 import math
 import ctypes
 import bpy
@@ -21,8 +22,15 @@ if os.path.exists(_dll_path):
     _bridge.SpeakBlenderText.argtypes = [ctypes.c_char_p, ctypes.c_int]
     _bridge.GetActiveBlenderZone.restype = ctypes.c_int
     _bridge.SetActiveBlenderZone.argtypes = [ctypes.c_int]
+    _bridge.GetAccessibilityHookFlags.restype = ctypes.c_int
     _bridge.IsBlenderPopupOpen.restype = ctypes.c_int
+    _bridge.IsBlenderTextEditing.restype = ctypes.c_int
     _bridge.CenterMouseInView3D.restype = None
+    _bridge.GetZoneButtonCount.argtypes = [ctypes.c_int]
+    _bridge.GetZoneButtonCount.restype = ctypes.c_int
+    _bridge.ActivateZoneButtonBySubstring.argtypes = [ctypes.c_int, ctypes.c_char_p]
+    _bridge.ActivateZoneButtonBySubstring.restype = ctypes.c_int
+    _bridge.GetLastUiExecStatus.restype = ctypes.c_int
     _bridge.InitBlenderAccessibility()
 
 def _speak_3d(text, interrupt=1):
@@ -52,7 +60,12 @@ def _is_popup_open():
             return False
     return False
 
-_STEP_PRESETS = [0.0001, 0.0005, 0.001, 0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0]
+_STEP_PRESETS = [
+    1e-9, 1e-8, 1e-7,
+    1e-6, 1e-5, 0.0001, 0.0005,
+    0.001, 0.005, 0.01, 0.05, 0.1, 0.25, 0.5,
+    1.0, 2.0, 5.0, 10.0, 100.0, 1000.0
+]
 
 _state = {
     "step_size": 0.5,
@@ -60,6 +73,9 @@ _state = {
     "yaw_deg": 0.0,
     "pitch_deg": 0.0,
     "grabbed_name": "",
+    "edit_elem_idx": 0,
+    "edit_grab_active": False,
+    "edit_grab_start": None,
 }
 
 _TYPE_NAMES_RU = {
@@ -78,7 +94,11 @@ _TYPE_NAMES_RU = {
 
 def _fmt_num(val, step=None):
     s = step if step is not None else _state["step_size"]
-    if s < 0.001:
+    if s < 1e-6:
+        return f"{val:.9f}".rstrip('0').rstrip('.') if abs(val) > 1e-11 else "0"
+    elif s < 1e-4:
+        return f"{val:.6f}".rstrip('0').rstrip('.') if abs(val) > 1e-8 else "0"
+    elif s < 0.001:
         return f"{val:.4f}".rstrip('0').rstrip('.') if abs(val) > 1e-7 else "0"
     elif s < 0.01:
         return f"{val:.3f}".rstrip('0').rstrip('.') if abs(val) > 1e-6 else "0"
@@ -88,17 +108,80 @@ def _fmt_num(val, step=None):
         return f"{val:.2f}".rstrip('0').rstrip('.') if abs(val) > 1e-4 else "0"
 
 def _format_step_human(step):
-    if step < 0.01:
+    if step < 1e-9:
+        pm = step * 1e12
+        pm_s = f"{pm:.2f}".rstrip('0').rstrip('.')
+        return f"{pm_s} пм"
+    elif step < 1e-6:
+        nm = step * 1e9
+        nm_s = f"{nm:.2f}".rstrip('0').rstrip('.')
+        return f"{nm_s} нм"
+    elif step < 0.001:
+        um = step * 1e6
+        um_s = f"{um:.2f}".rstrip('0').rstrip('.')
+        return f"{um_s} мкм"
+    elif step < 0.01:
         mm = step * 1000.0
         mm_s = f"{mm:.2f}".rstrip('0').rstrip('.')
-        return f"{mm_s} мм ({_fmt_num(step, step)} м)"
+        return f"{mm_s} мм"
     elif step < 1.0:
         cm = step * 100.0
-        cm_s = f"{cm:.1f}".rstrip('0').rstrip('.')
-        return f"{cm_s} см ({_fmt_num(step, step)} м)"
+        cm_s = f"{cm:.2f}".rstrip('0').rstrip('.')
+        return f"{cm_s} см"
+    elif step >= 1000.0:
+        km = step / 1000.0
+        km_s = f"{km:.2f}".rstrip('0').rstrip('.')
+        return f"{km_s} км"
     else:
         m_s = f"{step:.2f}".rstrip('0').rstrip('.')
         return f"{m_s} м"
+
+def _parse_si_step(raw_text):
+    if not raw_text:
+        return None
+    s = raw_text.strip().lower().replace(',', '.')
+    m = re.match(r'^([+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?)\s*([a-zа-яёµμ]*)$', s)
+    if not m:
+        return None
+    try:
+        val = float(m.group(1))
+    except Exception:
+        return None
+    if val <= 0:
+        return None
+    unit = m.group(2).strip()
+    if unit in ('пм', 'pm', 'пикометр', 'пикометра', 'пикометров'):
+        return val * 1e-12
+    elif unit in ('нм', 'nm', 'yv', 'нано', 'нанометр', 'нанометра', 'нанометров'):
+        return val * 1e-9
+    elif unit in ('мкм', 'мк', 'um', 'µm', 'μm', 'mkm', 'vrv', 'микрон', 'микрометр', 'микрометра', 'микрометров'):
+        return val * 1e-6
+    elif unit in ('мм', 'mm', 'vv', 'миллиметр', 'миллиметра', 'миллиметров'):
+        return val * 1e-3
+    elif unit in ('см', 'cm', 'sm', 'с', 'c', 's', 'cv', 'сантиметр', 'сантиметра', 'сантиметров'):
+        return val * 1e-2
+    elif unit in ('дм', 'dm', 'дециметр', 'дециметра', 'дециметров'):
+        return val * 0.1
+    elif unit in ('км', 'km', 'rv', 'километр', 'километра', 'километров'):
+        return val * 1000.0
+    elif unit in ('', 'м', 'm', 'v', 'метр', 'метра', 'метров'):
+        return val
+    return None
+
+def _parse_angle_step(raw_text):
+    if not raw_text:
+        return None
+    s = raw_text.strip().lower().replace(',', '.')
+    m = re.match(r'^([+-]?\d+(?:\.\d+)?)\s*(°|град|градус|градуса|градусов|гр|deg|d|г)$', s)
+    if not m:
+        return None
+    try:
+        val = float(m.group(1))
+    except Exception:
+        return None
+    if val <= 0 or val > 360.0:
+        return None
+    return val
 
 def _world_bbox(obj):
     if obj is None or not hasattr(obj, "bound_box") or not obj.bound_box:
@@ -128,6 +211,9 @@ def _is_view3d_context(context):
     sd = getattr(context, "space_data", None)
     if sd is not None:
         return sd.type == 'VIEW_3D'
+    scr = getattr(context, "screen", None)
+    if scr is not None:
+        return any(ar.type == 'VIEW_3D' for ar in scr.areas)
     return bool(bpy.app.background)
 
 def _sync_viewport(context):

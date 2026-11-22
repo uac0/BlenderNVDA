@@ -1,6 +1,7 @@
 import os
 import sys
 import bpy
+import bmesh
 
 _startup_dir = os.path.dirname(os.path.abspath(__file__))
 if _startup_dir not in sys.path:
@@ -58,6 +59,7 @@ from nvda_modules.nav_3d import (
     ACCESS_OT_frame_step,
     ACCESS_OT_toggle_edit_mode,
     ACCESS_OT_escape_scene,
+    ACCESS_OT_edit_toggle_select,
     ACCESS_OT_set_label,
 )
 from nvda_modules.shape_scanner import (
@@ -90,6 +92,7 @@ _CLASSES = (
     ACCESS_OT_frame_step,
     ACCESS_OT_toggle_edit_mode,
     ACCESS_OT_escape_scene,
+    ACCESS_OT_edit_toggle_select,
     ACCESS_OT_set_label,
     ACCESS_OT_camera_light_summary,
     ACCESS_OT_render_frame,
@@ -100,6 +103,22 @@ _CLASSES = (
 )
 
 _addon_keymaps = []
+
+def _bind_step_keys_to_keymap(km):
+    for key_dec in ('LEFT_BRACKET', 'MINUS'):
+        kmi = km.keymap_items.new(ACCESS_OT_change_step.bl_idname, key_dec, 'PRESS', shift=False)
+        kmi.properties.increase = False
+        kmi.properties.custom_dialog = False
+        _addon_keymaps.append((km, kmi))
+    for key_inc in ('RIGHT_BRACKET', 'EQUAL'):
+        kmi = km.keymap_items.new(ACCESS_OT_change_step.bl_idname, key_inc, 'PRESS', shift=False)
+        kmi.properties.increase = True
+        kmi.properties.custom_dialog = False
+        _addon_keymaps.append((km, kmi))
+    for key_custom in ('N', 'LEFT_BRACKET', 'RIGHT_BRACKET', 'MINUS', 'EQUAL'):
+        kmi_cd = km.keymap_items.new(ACCESS_OT_change_step.bl_idname, key_custom, 'PRESS', shift=True)
+        kmi_cd.properties.custom_dialog = True
+        _addon_keymaps.append((km, kmi_cd))
 
 def _bind_access_keys_to_keymap(km):
     def add_step(key, direction, shift=False):
@@ -116,20 +135,18 @@ def _bind_access_keys_to_keymap(km):
         add_step('PAGE_UP', 'UP', sh)
         add_step('PAGE_DOWN', 'DOWN', sh)
 
-    for key_dec in ('LEFT_BRACKET', 'MINUS'):
-        kmi = km.keymap_items.new(ACCESS_OT_change_step.bl_idname, key_dec, 'PRESS')
-        kmi.properties.increase = False
-        _addon_keymaps.append((km, kmi))
-    for key_inc in ('RIGHT_BRACKET', 'EQUAL'):
-        kmi = km.keymap_items.new(ACCESS_OT_change_step.bl_idname, key_inc, 'PRESS')
-        kmi.properties.increase = True
-        _addon_keymaps.append((km, kmi))
+    _bind_step_keys_to_keymap(km)
+
+    kmi_space = km.keymap_items.new(ACCESS_OT_edit_toggle_select.bl_idname, 'SPACE', 'PRESS')
+    _addon_keymaps.append((km, kmi_space))
 
     kmi_c = km.keymap_items.new(ACCESS_OT_coords_info.bl_idname, 'C', 'PRESS')
     _addon_keymaps.append((km, kmi_c))
 
-    kmi_e = km.keymap_items.new(ACCESS_OT_toggle_grab.bl_idname, 'E', 'PRESS')
-    _addon_keymaps.append((km, kmi_e))
+    for sh in (False, True):
+        kmi_e = km.keymap_items.new(ACCESS_OT_toggle_grab.bl_idname, 'E', 'PRESS', shift=sh)
+        kmi_e.properties.extrude_new = sh
+        _addon_keymaps.append((km, kmi_e))
 
     kmi_f1 = km.keymap_items.new(ACCESS_OT_radar_scan.bl_idname, 'F', 'PRESS', shift=False)
     kmi_f1.properties.open_list = False
@@ -144,8 +161,12 @@ def _bind_access_keys_to_keymap(km):
             kmi.properties.scale_mode = sh
             _addon_keymaps.append((km, kmi))
 
-    kmi_l = km.keymap_items.new(ACCESS_OT_set_label.bl_idname, 'L', 'PRESS')
+    kmi_l = km.keymap_items.new(ACCESS_OT_set_label.bl_idname, 'L', 'PRESS', shift=False, alt=False)
+    kmi_l.properties.read_only = False
     _addon_keymaps.append((km, kmi_l))
+    kmi_l_alt = km.keymap_items.new(ACCESS_OT_set_label.bl_idname, 'L', 'PRESS', shift=False, alt=True)
+    kmi_l_alt.properties.read_only = True
+    _addon_keymaps.append((km, kmi_l_alt))
 
     for sh in (False, True):
         kmi_j = km.keymap_items.new(ACCESS_OT_camera_light_summary.bl_idname, 'J', 'PRESS', shift=sh)
@@ -183,18 +204,96 @@ def _bind_access_keys_to_keymap(km):
     kmi_esc = km.keymap_items.new(ACCESS_OT_escape_scene.bl_idname, 'ESC', 'PRESS')
     _addon_keymaps.append((km, kmi_esc))
 
+_MODE_NAMES_RU = {
+    'OBJECT': 'Режим объекта',
+    'EDIT_MESH': 'Режим редактирования меша',
+    'EDIT_CURVE': 'Режим редактирования кривой',
+    'EDIT_SURFACE': 'Режим редактирования поверхности',
+    'EDIT_TEXT': 'Режим редактирования текста',
+    'EDIT_ARMATURE': 'Режим редактирования скелета',
+    'EDIT_METABALL': 'Режим редактирования метасферы',
+    'EDIT_LATTICE': 'Режим редактирования решётки',
+    'POSE': 'Режим позы скелета',
+    'SCULPT': 'Режим скульптинга (лепка)',
+    'PAINT_WEIGHT': 'Рисование весов',
+    'PAINT_VERTEX': 'Рисование по вершинам',
+    'PAINT_TEXTURE': 'Рисование текстур',
+    'PARTICLE': 'Режим частиц',
+}
+
+_last_watched_mode = [None]
+_last_watched_sel_mode = [None]
+
+def _watch_native_modes():
+    try:
+        ctx = bpy.context
+        if not ctx or not getattr(ctx, "scene", None):
+            return 0.15
+        cur_mode = getattr(ctx, "mode", None)
+        if cur_mode and _last_watched_mode[0] is not None and cur_mode != _last_watched_mode[0]:
+            _state["edit_grab_active"] = False
+            mode_ru = _MODE_NAMES_RU.get(cur_mode, cur_mode)
+            active = ctx.view_layer.objects.active if getattr(ctx, "view_layer", None) else None
+            obj_str = f": {_obj_display_name(active)}" if active else ""
+            if cur_mode == 'EDIT_MESH':
+                ts = getattr(ctx, "tool_settings", None)
+                sm = tuple(ts.mesh_select_mode[:]) if ts else (True, False, False)
+                _last_watched_sel_mode[0] = sm
+                sm_ru = "Режим граней (3)" if sm[2] else ("Режим рёбер (2)" if sm[1] else "Режим вершин (1)")
+                _speak_3d(f"{mode_ru}{obj_str}. {sm_ru}. Шаг: {_format_step_human(_state['step_size'])}", 1)
+            else:
+                _speak_3d(f"{mode_ru}{obj_str}. Шаг: {_format_step_human(_state['step_size'])}", 1)
+        _last_watched_mode[0] = cur_mode
+
+        if cur_mode == 'EDIT_MESH':
+            ts = getattr(ctx, "tool_settings", None)
+            if ts:
+                sm = tuple(ts.mesh_select_mode[:])
+                if _last_watched_sel_mode[0] is not None and sm != _last_watched_sel_mode[0]:
+                    active = ctx.view_layer.objects.active if getattr(ctx, "view_layer", None) else None
+                    counts = ""
+                    if active and active.type == 'MESH' and active.data:
+                        bm = bmesh.from_edit_mesh(active.data)
+                        if sm[2]:
+                            sel_f = [f.index + 1 for f in bm.faces if f.select]
+                            sel_txt = f", выбрана грань {sel_f[0]} (всего выделено: {len(sel_f)})" if sel_f else ", ничего не выделено"
+                            counts = f" (всего граней: {len(bm.faces)}{sel_txt})"
+                        elif sm[1]:
+                            sel_e = [e.index + 1 for e in bm.edges if e.select]
+                            sel_txt = f", выбрано ребро {sel_e[0]} (всего выделено: {len(sel_e)})" if sel_e else ", ничего не выделено"
+                            counts = f" (всего рёбер: {len(bm.edges)}{sel_txt})"
+                        else:
+                            sel_v = [v.index + 1 for v in bm.verts if v.select]
+                            sel_txt = f", выбрана вершина {sel_v[0]} (всего выделено: {len(sel_v)})" if sel_v else ", ничего не выделено"
+                            counts = f" (всего вершин: {len(bm.verts)}{sel_txt})"
+                    sm_ru = "Режим граней" if sm[2] else ("Режим рёбер" if sm[1] else "Режим вершин")
+                    _speak_3d(f"{sm_ru}{counts}", 1)
+                _last_watched_sel_mode[0] = sm
+    except Exception:
+        pass
+    return 0.15
+
+def _ensure_addon_keymaps(wm):
+    kc_addon = wm.keyconfigs.addon if wm else None
+    if not kc_addon:
+        return
+    for km_name, sp_type in (('3D View', 'VIEW_3D'), ('Object Mode', 'EMPTY'), ('Mesh', 'EMPTY'), ('Sculpt', 'EMPTY')):
+        km_target = kc_addon.keymaps.get(km_name) or kc_addon.keymaps.new(name=km_name, space_type=sp_type)
+        _bind_access_keys_to_keymap(km_target)
+    for km_name, sp_type in (
+        ('Curve', 'EMPTY'), ('Armature', 'EMPTY'), ('Pose', 'EMPTY'),
+        ('Weight Paint', 'EMPTY'), ('Vertex Paint', 'EMPTY'), ('Image Paint', 'EMPTY')
+    ):
+        km_target = kc_addon.keymaps.get(km_name) or kc_addon.keymaps.new(name=km_name, space_type=sp_type)
+        _bind_step_keys_to_keymap(km_target)
+
 def _disable_conflicting_frame_arrows():
     try:
         wm = bpy.context.window_manager
         if not wm:
             return None
         if not _addon_keymaps:
-            kc_addon = wm.keyconfigs.addon
-            if kc_addon:
-                km_3d = kc_addon.keymaps.get('3D View') or kc_addon.keymaps.new(name='3D View', space_type='VIEW_3D')
-                _bind_access_keys_to_keymap(km_3d)
-                km_obj = kc_addon.keymaps.get('Object Mode') or kc_addon.keymaps.new(name='Object Mode', space_type='EMPTY')
-                _bind_access_keys_to_keymap(km_obj)
+            _ensure_addon_keymaps(wm)
         for kc in (wm.keyconfigs.default, wm.keyconfigs.user, wm.keyconfigs.active):
             if not kc:
                 continue
@@ -214,13 +313,9 @@ def register():
         for cls in _CLASSES:
             bpy.utils.register_class(cls)
         wm = bpy.context.window_manager
-        kc = wm.keyconfigs.addon if wm else None
-        if kc:
-            km_3d = kc.keymaps.new(name='3D View', space_type='VIEW_3D')
-            _bind_access_keys_to_keymap(km_3d)
-            km_obj = kc.keymaps.new(name='Object Mode', space_type='EMPTY')
-            _bind_access_keys_to_keymap(km_obj)
+        _ensure_addon_keymaps(wm)
         bpy.app.timers.register(_disable_conflicting_frame_arrows, first_interval=0.3)
+        bpy.app.timers.register(_watch_native_modes, first_interval=0.4)
     except Exception:
         pass
 

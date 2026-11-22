@@ -67,13 +67,16 @@ g++ -O2 -s -std=c++17 -municode -Wall -Wextra -static -static-libgcc -static-lib
 | **`Влево` / `Вправо` (Зона `2`)** | Переключение вкладок Свойств (Рендер, Сцена, Объект, Модификаторы, Физика, Материал и др.) и Настроек |
 | **`Enter` / `Пробел` (Зоны `1–3`, диалоги)** | Прямое нажатие кнопки, переключение галочки, раскрытие/сворачивание панели, вход в ввод числа/текста или открытие списка |
 | **`[` / `-` и `]` / `=`** | Уменьшить / увеличить шаг перемещения в 3D-сцене |
+| **`Shift+N`** *(и `Shift+[` / `Shift+]` / `Shift+-` / `Shift+=`)* | Окно произвольного шага во всех режимах: любые единицы СИ (`пм`/`нм`/`мкм`/`мм`/`см`/`дм`/`м`/`км`) или угол поворота (`5 град`, `45°`) |
 | **`Alt + Стрелки`** | Поворот взгляда, детали в руках, камеры или света (`Alt+Shift+Стрелки` — масштаб детали / угол камеры / мощность света) |
-| **`E`** | Захватить ближайший/активный объект в руки или поставить (с проверкой стыковки и пересечений) |
+| **`E` / `Shift+E`** | В Object Mode: `E` — захватить или поставить деталь (с проверкой стыковки). В Edit Mode: `E` — захватить выделенное для сдвига по шагу, `Shift+E` — выдавить новую геометрию и сразу потянуть стрелками |
+| **`1` / `2` / `3` / `Alt+A` / `Пробел`** | В Edit Mode (`Tab`): `1`/`2`/`3` — вершины, рёбра или грани (с озвучкой), `Alt+A` — снять выделение со всего, Стрелки — обход, `Пробел` — выделить/снять элемент. В Sculpt Mode: Стрелки ведут стилус по поверхности, `Пробел` — мазок кистью |
 | **`C`** | Озвучить координаты 3D-курсора, направление взгляда, шаг, габариты и границы активного объекта |
 | **`F` / `Shift+F`** | Осмотреться (что впереди и вокруг) / открыть меню быстрого прыжка к объекту |
 | **`V` / `Shift+V`** | RAM-скан формы объекта (профиль, полости, рельеф, выступы/впадины, опоры, метки) / точные границы, топология и модификаторы |
-| **`L`** | Назначить пользовательскую метку объекту (в Object Mode) или выделенной части через `Vertex Group` (в Edit Mode) |
-| **`N`** | Окно точного ввода границ «От и До» (`X/Y/Z`), размера шага и угла поворота |
+| **`L` / `Alt+L`** | Задать метку объекту или части (`Vertex Group`) / озвучить все метки без открытия диалога |
+| **`N`** | Окно точного ввода границ «От и До» (`X/Y/Z`), шага перемещения (принимает и строку СИ) и угла поворота |
+| **`Ctrl+Tab` / `Z`** | Родные круговые меню Blender (выбор любого режима, отображение сцены) — навигация Стрелками + `Enter` без мыши |
 | **`J` / `Shift+J`** | Сводка попадания в кадр камеры и освещения/теней для выбранного объекта / всей сцены |
 | **`F10` / `Shift+F10`** | Сделать снимок камерой (`Shift+F10` — сначала выровнять камеру по текущему взгляду) |
 | **`Shift+P` / `P`** | Меню рабочих пространств (Workspaces) и вкладок Свойств |
@@ -92,7 +95,8 @@ g++ -O2 -s -std=c++17 -municode -Wall -Wextra -static -static-libgcc -static-lib
   - `v0.1-backup1` — первый стабильный прототип перехвата Blender 5.2 и 3D-навигации;
   - `v0.2-backup2` — добавлены RAM-сканер форм, отчёт камеры/света и предсобранный кэш символов;
   - `v0.3-backup3` — модульная архитектура C++ и пакет `nvda_modules/`, анализ рельефа/ярусов и пользовательские метки;
-  - `v0.4-direct-ui` — прямая «магистраль» UI без курсора мыши (`button_execute` / `button_activate_event` / `Hook_s_wndProc`), исправление вкладок Свойств, отказ от `900 мс` таймаута меню и ускорение старта.
+  - `v0.4-direct-ui` — прямая «магистраль» UI без курсора мыши (`button_execute` / `button_activate_event` / `Hook_s_wndProc`), исправление вкладок Свойств, отказ от `900 мс` таймаута меню и ускорение старта;
+  - `v0.5-backup4` — поддержка родных круговых меню (`Ctrl+Tab`, `Z`), ручной ввод произвольного шага в единицах СИ (от `пм`/`нм` до `км`) и градусах поворота во всех режимах (`Shift+N`), озвучка переключений `1 / 2 / 3` и пошаговое редактирование (`Alt+A`, `Пробел`, `E`, `Shift+E`) в Edit Mode, режим скульптинга, исправление вылета при подтверждении диалогов («ДА») и дочерних элементов свёрнутых панелей.
 
 ---
 
@@ -155,13 +159,16 @@ Place `nvdaControllerClient64.dll` (from the NVDA Controller Client SDK) next to
 | **`Left` / `Right` (Zone `2`)** | Switch Properties tabs (Render, Scene, Object, Modifiers, Physics, Material, etc.) and Preferences categories |
 | **`Enter` / `Space` (Zones `1–3`, dialogs)** | Directly click buttons, toggle checkboxes, expand/collapse panels, open menus, or edit text/numeric fields without moving the mouse |
 | **`[` / `-` and `]` / `=`** | Decrease / increase 3D movement step preset |
+| **`Shift+N`** *(or `Shift+[` / `Shift+]` / `Shift+-` / `Shift+=`)* | Custom step input dialog across all Blender modes: accepts any SI length (`pm`/`nm`/`um`/`mm`/`cm`/`sm`/`dm`/`m`/`km`) or rotation angle (`5 град`, `45°`) |
 | **`Alt + Arrows`** | Turn view gaze or rotate grabbed object / camera / light (`Alt+Shift+Arrows` scales object or adjusts camera FOV / light energy) |
-| **`E`** | Grab nearest/active object or release it (announces contact / alignment / intersection) |
+| **`E` / `Shift+E`** | In Object Mode: `E` grabs or places object with contact checks. In Edit Mode: `E` grabs selected geometry for exact SI stepping; `Shift+E` extrudes new geometry and grabs it immediately |
+| **`1` / `2` / `3` / `Alt+A` / `Space`** | In Edit Mode (`Tab`): `1`/`2`/`3` switches Vertices/Edges/Faces (announced via NVDA), `Alt+A` deselects all, Arrows walk elements, `Space` toggles element selection. In Sculpt Mode: Arrows glide stylus along the mesh surface, `Space` applies a native brush stroke |
 | **`C`** | Announce 3D cursor coordinates, gaze angles, step size, and active object extents/dimensions |
 | **`F` / `Shift+F`** | Radar scan (what is ahead and nearby) / open Jump-to-Object menu |
 | **`V` / `Shift+V`** | In-RAM 3D shape scan (profile, hollowness, relief, protrusions/cavities, support tiers, part labels) / exact extents, topology & modifiers |
-| **`L`** | Assign a custom label to an object (Object Mode) or selected vertices via `Vertex Group` (Edit Mode) |
-| **`N`** | Exact "From / To" bounds (`X/Y/Z`), movement step, and rotation step dialog |
+| **`L` / `Alt+L`** | Assign a custom label to an object or `Vertex Group` part / read labels without opening the dialog |
+| **`N`** | Exact "From / To" bounds (`X/Y/Z`), movement step (also accepts SI unit strings), and rotation step dialog |
+| **`Ctrl+Tab` / `Z`** | Native Blender Pie Menus (Mode switcher, Shading switcher) navigated with Arrows + `Enter` without mouse movement |
 | **`J` / `Shift+J`** | Camera framing & lighting/shadow summary for the target object / entire scene |
 | **`F10` / `Shift+F10`** | Render camera frame (`Shift+F10` aligns camera to current gaze first) |
 | **`Shift+P` / `P`** | Workspaces & Properties tabs menu |
@@ -180,7 +187,8 @@ Place `nvdaControllerClient64.dll` (from the NVDA Controller Client SDK) next to
   - `v0.1-backup1` — initial native Blender 5.2 hook & 3D navigation;
   - `v0.2-backup2` — in-RAM shape scanner, camera/lighting reports, prebuilt symbol cache;
   - `v0.3-backup3` — modular C++ headers & `nvda_modules/` Python architecture, relief/tier/part-label scanning;
-  - `v0.4-direct-ui` — mouse-free direct UI execution highway (`button_execute` / `button_activate_event` / `Hook_s_wndProc`), fixed Properties tabs & live popup detection, startup optimization.
+  - `v0.4-direct-ui` — mouse-free direct UI execution highway (`button_execute` / `button_activate_event` / `Hook_s_wndProc`), fixed Properties tabs & live popup detection, startup optimization;
+  - `v0.5-backup4` — native Pie Menu support (`Ctrl+Tab`, `Z`), custom SI length (`pm`/`nm` to `km`) and rotation degree step input across all modes (`Shift+N`), Edit Mode `1 / 2 / 3` announcements and step-by-step vertex/edge/face workflow (`Alt+A`, `Space`, `E`, `Shift+E`), Sculpt Mode stylus/dab support, fixed dialog "OK" confirmation crash and offscreen/panel child controls.
 
 ---
 
