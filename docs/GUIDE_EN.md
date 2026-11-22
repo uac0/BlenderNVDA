@@ -6,7 +6,7 @@ Blender draws its entire UI directly through OpenGL/Vulkan without standard Wind
 
 **BlenderNVDA** is a native accessibility bridge for **Blender 5.2 LTS (Windows x64) + NVDA** built in two layers:
 1. **Native C++ Library (`blender_nvda_accessibility.dll`):**
-   - Loads a prebuilt symbol offset cache (`blender_nvda_symbols.cache`, version `3`, `33` resolved symbols from `blender.pdb`) for instant startup.
+   - Loads a prebuilt symbol offset cache (`blender_nvda_symbols.cache`, `37` resolved symbols from `blender.pdb`) for instant startup.
    - Installs lightweight detours on text drawing (`BLF_draw`, `BLF_draw_mono`), widget drawing (`ui::draw_button`), search items (`ui::draw_menu_item`), collapsible panels (`ui::draw_aligned_panel`), file list drawing (`file_draw_list`), button activation (`ui::button_activate_over`), and the window procedure (`GHOST_SystemWin32::s_wndProc`).
    - Sends all speech requests to `nvdaControllerClient64.dll` on a dedicated Win32 background worker thread (`NvdaSpeechEngine`) so Blender's main UI thread never freezes.
    - Executes UI actions **directly through Blender's internal pointers** on the main thread (`WM_APP_NVDA_ACTIVATE` → `Hook_s_wndProc` → `ExecutePendingUiAction()`) without OS cursor warping or `SendInput` mouse emulation.
@@ -73,8 +73,10 @@ Use **`F6`** (next) and **`Shift+F6`** (previous) to move between Blender's 4 lo
 - **`Shift+A` (Add menu), `Shift+P` (Workspaces & Tabs), `F3` (Search), dropdown menus:**
   - Popup lifetime is tracked directly from Blender's live `RGN_TYPE_TEMPORARY` regions — menus never time out while pausing or scrolling quickly.
   - Use arrow keys to browse, `Enter` to confirm, `Escape` to close.
-- **Dialog Popups (`N` "From/To" bounds, `L` custom label, `F9` Adjust Last Operation):**
-  - `Up` / `Down` or `Tab` / `Shift+Tab` navigates fields and buttons; `Enter` / `Space` activates or submits; while editing text, `Enter` commits the typed value.
+- **Native Pie Menus (`Ctrl+Tab` mode switcher, `Z` shading switcher, `Shift+S`, `.`):**
+  - Opened via Blender's native shortcuts, exposing all built-in Blender modes (`Object Mode`, `Edit Mode`, `Sculpt Mode`, `Vertex Paint`, `Weight Paint`, `Texture Paint`, `Pose Mode`, etc.). Step through items with `Up` / `Down` arrows and confirm with `Enter` without moving the mouse.
+- **Dialog Popups (`N` "From/To" bounds, `Shift+N` custom step, `L` custom label, `F9` Adjust Last Operation):**
+  - `Up` / `Down` or `Tab` / `Shift+Tab` navigates fields and buttons; `Enter` / `Space` activates or submits. Single-field dialogs (`L` label, `Shift+N` custom step) commit the typed text and automatically confirm `OK` when pressing `Enter`.
 - **File Browser (`Ctrl+S`, `Ctrl+O` — `SPACE_FILE`):**
   - Arrows, `PageUp`/`PageDown`, `Home`/`End`, `Enter`, and `Backspace` go straight to Blender's native file list; `Tab` / `Shift+Tab` navigates surrounding controls.
 - **Preferences (`SPACE_USERPREF`):**
@@ -94,6 +96,7 @@ Use **`F6`** (next) and **`Shift+F6`** (previous) to move between Blender's 4 lo
 - **`Shift + Arrows` / `Shift + PageUp` / `Shift + PageDown`** — fine step (`0.1×` current step size).
 - **`[` or `-`** — decrease step preset.
 - **`]` or `=`** — increase step preset.
+- **`Shift+N`** *(also `Shift+[`, `Shift+]`, `Shift+-`, `Shift+=`)* — open the custom step input dialog across all Blender modes (Object, Mesh, Sculpt, Curve, Armature, Pose, Paint modes). Supports arbitrary SI units from picometers and nanometers up to kilometers (`50 пм` / `50 pm`, `100 нм` / `100 nm`, `20 um`, `5 mm`, `20 cm`, `20sm`, `1.5 m`, `2 km`), as well as rotation degree steps (`5 град`, `45°`).
 
 ### Inspection, Grabbing & Exact Placement
 - **`C`** — announce 3D cursor coordinates (`X, Y, Z`), gaze yaw/pitch, step size, and active/grabbed object bounds & dimensions.
@@ -102,14 +105,27 @@ Use **`F6`** (next) and **`Shift+F6`** (previous) to move between Blender's 4 lo
 - **`Shift+F`** — open a menu listing all scene objects to jump straight to any object.
 - **`Alt + Arrows`** — rotate your gaze direction, or rotate the grabbed object / active camera / light with updated facing direction readout.
 - **`Alt + Shift + Arrows`** — scale a grabbed object; if a camera is targeted, adjust field of view (focal length); if a light is targeted, adjust power/energy.
-- **`N`** — open the exact **"From / To"** dialog (`From X..To X`, `From Y..To Y`, `From Z..To Z`, movement step, rotation step) to size and position the active object to exact coordinates.
+- **`N`** — open the exact **"From / To"** dialog (`From X..To X`, `From Y..To Y`, `From Z..To Z`, string-based `Шаг (СИ)` step supporting any SI unit without numeric clamping, and rotation step) to size and position the active object to exact coordinates.
 - **`Delete`** — delete the active object (Object Mode).
 - **`Tab`** — toggle `Object Mode` ↔ `Edit Mode`.
 - **`,` / `.`** (`Shift+,` / `Shift+.`) — step animation timeline backward/forward by `1` or `10` frames.
 
-### Custom Object & Part Labels (`L`)
+### Custom Object & Part Labels (`L` & `Alt+L`)
 - **In Object Mode (`L`):** assigns a custom human-readable label to the active object (stored in the `.blend` file).
 - **In Edit Mode (`L`, with vertices selected):** saves the selected geometry as a standard Blender `Vertex Group` with your label (e.g., "Handle", "Ledge", "Lid"). Subsequent `V` / `Shift+V` shape scans automatically read these groups from RAM and report their position and dimensions.
+- **`Alt+L`:** speaks the active object's label, all part labels (`Vertex Groups`), and all labeled scene objects without opening the dialog.
+
+### Edit Mode (`Vertices`, `Edges`, `Faces`) & Sculpt Mode
+1. **`Tab`** *(or `Ctrl+Tab` → `Edit Mode`)* — enter mesh geometry editing.
+2. **`1` / `2` / `3`** — native switch between Vertex (`1`), Edge (`2`), and Face (`3`) selection modes. NVDA announces the active mode, element count, and currently selected item.
+3. **Important — why `E` may grab the whole object (`Alt+A`):** on a newly created mesh (such as the default Cube), Blender selects **all geometry by default** when entering Edit Mode (all 8 vertices / 12 edges / 6 faces), and arrow navigation inspects elements without clearing that selection. Before moving or extruding a single face, edge, or vertex, press **`Alt+A`** first to deselect everything.
+4. **Arrows & `PageUp` / `PageDown`** — walk across vertices, edges, or faces step-by-step (announcing index, selection status, edge length, or face orientation).
+5. **`Space`** — toggle selection on the vertex, edge, or face at the 3D cursor (select one or multiple elements).
+6. **`E`** — grab the selected elements and move them with Arrows / `PageUp` / `PageDown` by the exact SI step (a face/edge moves via its constituent vertices, e.g., `1 face = 4 vertices`); press **`E`** again to commit. Use **`Shift+Arrows`** / **`Shift+PageUp/PageDown`** to nudge selected geometry directly by one SI step without entering grab mode.
+7. **`Shift+E`** — extrude a new vertex, edge, or face from the selection and immediately move it with Arrows; press **`E`** to commit.
+8. **Sculpt Mode (`Ctrl+Tab` → `Sculpt`):**
+   - **Arrows & `PageUp` / `PageDown`** glide the 3D stylus cursor across the mesh surface by the exact SI step, announcing the surface side/normal.
+   - **`Space`** applies a native sculpt brush dab at the 3D cursor location.
 
 ### In-RAM Mathematical 3D Shape Scanner (`V` & `Shift+V`)
 Reads evaluated object geometry directly from Blender's memory (with modifiers applied):
@@ -140,10 +156,10 @@ Reads evaluated object geometry directly from Blender's memory (with modifiers a
 | `ui_button_query.hpp` | Native button label/value/enum/tooltip extraction and zone navigation (`StepButtonVector`, `ActivateCurrentZoneButton`, `CycleMainZone`) |
 | `keyboard_hook.hpp` | Thread-scoped `WH_KEYBOARD` router for Zones `0–3`, dialogs, native menus, `Preferences`, and `File Browser` |
 | `nvda_speech.hpp` | Asynchronous Win32 speech worker thread (`nvdaControllerClient64.dll`), text cleanup, and deduplication |
-| `pdb_resolver.hpp` | Fast single-pass `blender.pdb` scanner and binary offset cache (`blender_nvda_symbols.cache`, v3, `33` symbols) |
+| `pdb_resolver.hpp` | Fast single-pass `blender.pdb` scanner and binary offset cache (`blender_nvda_symbols.cache`, `37` symbols) |
 | `trampoline.hpp` | x64 prologue trampoline injector |
 | `BlenderNVDAInstaller.cpp` | Windows installer: Blender discovery, safe DLL replacement, module deployment, `__pycache__` cleanup, cache prebuild, `--rescan` / `--uninstall` |
-| `blender_nvda_autoload.py` | Blender startup entrypoint and `3D View` / `Object Mode` keymap registration |
+| `blender_nvda_autoload.py` | Blender startup entrypoint, native mode/`1`/`2`/`3` watcher, and keymap registration across `3D View`, `Object Mode`, `Mesh`, `Sculpt`, plus SI step shortcuts in all modes |
 | `nvda_modules/*.py` | Modular Python operators (`nav_3d.py`, `shape_scanner.py`, `camera_light.py`, `workspaces_ui.py`, `bridge.py`) |
 
 ---

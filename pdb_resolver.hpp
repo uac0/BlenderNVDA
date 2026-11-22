@@ -39,6 +39,10 @@ struct ResolvedBlenderSymbols {
     uintptr_t fn_CTX_wm_screen = 0;
     uintptr_t fn_ED_region_tag_redraw = 0;
     uintptr_t fn_CTX_wm_window_set = 0;
+    uintptr_t fn_button_active_free = 0;
+    uintptr_t fn_operator_delete = 0;
+    uintptr_t fn_handle_button_activate = 0;
+    uintptr_t fn_apply_but_funcs_after = 0;
 };
 
 class BlenderSymbolResolver {
@@ -246,11 +250,23 @@ private:
             {"?CTX_wm_screen@blender@@", 0, &ResolvedBlenderSymbols::fn_CTX_wm_screen, false},
             {"?ED_region_tag_redraw@blender@@", 0, &ResolvedBlenderSymbols::fn_ED_region_tag_redraw, false},
             {"?CTX_wm_window_set@blender@@", 0, &ResolvedBlenderSymbols::fn_CTX_wm_window_set, false},
+            {"?button_active_free@ui@blender@@", 0, &ResolvedBlenderSymbols::fn_button_active_free, false},
+            {"??3@YAXPEAX@Z", 0, &ResolvedBlenderSymbols::fn_operator_delete, false},
+        };
+
+        SymTarget lprocTargets[] = {
+            {"blender::ui::handle_button_activate", 0, &ResolvedBlenderSymbols::fn_handle_button_activate, false},
+            {"blender::ui::apply_but_funcs_after", 0, &ResolvedBlenderSymbols::fn_apply_but_funcs_after, false},
         };
 
         constexpr size_t kNumTargets = sizeof(targets) / sizeof(targets[0]);
         for (size_t i = 0; i < kNumTargets; ++i) {
             targets[i].prefixLen = std::strlen(targets[i].prefix);
+        }
+
+        constexpr size_t kNumLprocTargets = sizeof(lprocTargets) / sizeof(lprocTargets[0]);
+        for (size_t i = 0; i < kNumLprocTargets; ++i) {
+            lprocTargets[i].prefixLen = std::strlen(lprocTargets[i].prefix) + 1; // include null terminator
         }
 
         size_t remaining = kNumTargets;
@@ -277,6 +293,35 @@ private:
             }
         }
 
+        size_t lprocRemaining = kNumLprocTargets;
+        if (pdbLen > 64) {
+            size_t limit = pdbLen - 48;
+            for (size_t pos = 40; pos < limit && lprocRemaining > 0; ) {
+                const void* found = std::memchr(pdbBytes + pos, 'b', limit - pos);
+                if (!found) break;
+                pos = static_cast<size_t>(reinterpret_cast<const uint8_t*>(found) - pdbBytes);
+                if (*reinterpret_cast<const uint16_t*>(pdbBytes + pos - 37) == 0x110f &&
+                    pdbBytes[pos + 1] == 'l' && pdbBytes[pos + 7] == ':')
+                {
+                    uint32_t offset = *reinterpret_cast<const uint32_t*>(pdbBytes + pos - 7);
+                    uint16_t segment = *reinterpret_cast<const uint16_t*>(pdbBytes + pos - 3);
+                    if (segment >= 1 && segment < sectionRvas.size()) {
+                        for (size_t i = 0; i < kNumLprocTargets; ++i) {
+                            if (!lprocTargets[i].found && (pos + lprocTargets[i].prefixLen <= pdbLen) &&
+                                std::memcmp(pdbBytes + pos, lprocTargets[i].prefix, lprocTargets[i].prefixLen) == 0) {
+                                uint32_t rva = sectionRvas[segment] + offset;
+                                outSyms.*(lprocTargets[i].member) = baseAddr + rva;
+                                lprocTargets[i].found = true;
+                                --lprocRemaining;
+                                break;
+                            }
+                        }
+                    }
+                }
+                ++pos;
+            }
+        }
+
         UnmapViewOfFile(pdbBytes);
         CloseHandle(hMap);
         CloseHandle(hFile);
@@ -296,15 +341,15 @@ private:
         uint32_t version;
         uint64_t exeSize;
         uint64_t exeWriteTime;
-        uint64_t rvas[33];
+        uint64_t rvas[37];
     };
 #pragma pack(pop)
 
     static constexpr uint32_t kCacheMagic = 0x424E5632; // 'BNV2'
-    static constexpr uint32_t kCacheVersion = 3;
+    static constexpr uint32_t kCacheVersion = 4;
 
-    static void PackRvas(uintptr_t baseAddr, const ResolvedBlenderSymbols& s, uint64_t (&out)[33]) {
-        const uintptr_t ptrs[33] = {
+    static void PackRvas(uintptr_t baseAddr, const ResolvedBlenderSymbols& s, uint64_t (&out)[37]) {
+        const uintptr_t ptrs[37] = {
             s.fn_BLF_draw, s.fn_BLF_draw_mono, s.fn_draw_button, s.fn_draw_menu_item, s.fn_button_activate_over,
             s.fn_button_string_get_label, s.fn_button_string_get_rna_label, s.fn_button_string_get_tooltip_label,
             s.fn_button_string_get_tooltip, s.fn_button_rna_enum_item_get, s.fn_RNA_property_ui_name,
@@ -313,14 +358,15 @@ private:
             s.fn_CTX_wm_window, s.fn_draw_aligned_panel, s.fn_file_draw_list, s.fn_button_to_pixelrect,
             s.fn_button_string_get, s.fn_s_wndProc, s.fn_button_execute, s.fn_button_activate_event,
             s.fn_textbutton_activate_but, s.fn_CTX_wm_area_set, s.fn_CTX_wm_region_set,
-            s.fn_CTX_wm_region, s.fn_CTX_wm_screen, s.fn_ED_region_tag_redraw, s.fn_CTX_wm_window_set
+            s.fn_CTX_wm_region, s.fn_CTX_wm_screen, s.fn_ED_region_tag_redraw, s.fn_CTX_wm_window_set,
+            s.fn_button_active_free, s.fn_operator_delete, s.fn_handle_button_activate, s.fn_apply_but_funcs_after
         };
-        for (int i = 0; i < 33; ++i) {
+        for (int i = 0; i < 37; ++i) {
             out[i] = (ptrs[i] >= baseAddr && ptrs[i] != 0) ? static_cast<uint64_t>(ptrs[i] - baseAddr) : 0ULL;
         }
     }
 
-    static void UnpackRvas(uintptr_t baseAddr, const uint64_t (&in)[33], ResolvedBlenderSymbols& s) {
+    static void UnpackRvas(uintptr_t baseAddr, const uint64_t (&in)[37], ResolvedBlenderSymbols& s) {
         auto toAddr = [baseAddr](uint64_t rva) -> uintptr_t { return rva ? (baseAddr + static_cast<uintptr_t>(rva)) : 0; };
         s.fn_BLF_draw = toAddr(in[0]);
         s.fn_BLF_draw_mono = toAddr(in[1]);
@@ -355,6 +401,10 @@ private:
         s.fn_CTX_wm_screen = toAddr(in[30]);
         s.fn_ED_region_tag_redraw = toAddr(in[31]);
         s.fn_CTX_wm_window_set = toAddr(in[32]);
+        s.fn_button_active_free = toAddr(in[33]);
+        s.fn_operator_delete = toAddr(in[34]);
+        s.fn_handle_button_activate = toAddr(in[35]);
+        s.fn_apply_but_funcs_after = toAddr(in[36]);
     }
 
     static bool LoadCache(const std::wstring& cachePath, uint64_t exeSize, uint64_t exeWriteTime, uintptr_t baseAddr, ResolvedBlenderSymbols& outSyms) {

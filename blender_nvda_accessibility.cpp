@@ -65,6 +65,12 @@ void Hook_button_activate_over(void* C, void* region, void* but) {
 LRESULT CALLBACK Hook_s_wndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
     if (uMsg == WM_APP_NVDA_ACTIVATE) {
         ExecutePendingUiAction();
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    }
+    if (uMsg == WM_TIMER && wParam == 0x4E56) {
+        KillTimer(hwnd, 0x4E56);
+        ActivateCurrentZoneButton();
         return 0;
     }
     if (g_orig_s_wndProc) {
@@ -85,8 +91,13 @@ void Hook_draw_menu_item(
     int separator_type,
     int* r_xmax)
 {
-    g_searchMenuOpen.store(true);
-    g_lastSearchDrawTick.store(GetTickCount64());
+    ULONGLONG nowTick = GetTickCount64();
+    if (g_searchMenuOpen.load()) {
+        g_lastSearchDrawTick.store(nowTick);
+    } else {
+        g_nativeMenuOpen.store(true);
+        g_lastMenuDrawTick.store(nowTick);
+    }
 
     bool prevInDraw = t_inWidgetDraw;
     std::string prevText = std::move(t_currentWidgetText);
@@ -150,14 +161,25 @@ void Hook_draw_aligned_panel(
     if (!panelTitle.empty() && region != nullptr && rect != nullptr && block != nullptr) {
         const auto* winrct = reinterpret_cast<const BlenderRcti*>(reinterpret_cast<const uint8_t*>(region) + 0xA8);
         const short regionType = *reinterpret_cast<const short*>(reinterpret_cast<const uint8_t*>(region) + 0xC0);
-        if (regionType == RGN_TYPE_WINDOW ||
-            (regionType == RGN_TYPE_UI && reinterpret_cast<uintptr_t>(region) == g_lastActiveSidebarRegion.load()))
-        {
-            int winX = 0;
-            int winY = 0;
-            float bx = static_cast<float>(rect->xmin) + 24.0f;
-            float by = static_cast<float>(rect->ymax) + 10.0f;
-            BlockToWindowXY(region, block, bx, by, winX, winY);
+        void* C = g_lastBlenderContext.load();
+        const void* area = (C != nullptr && g_fn_CTX_wm_area != nullptr) ? g_fn_CTX_wm_area(C) : nullptr;
+        char spacetype = 0;
+        if (area != nullptr) {
+            spacetype = *reinterpret_cast<const char*>(reinterpret_cast<const uint8_t*>(area) + 0x48);
+        }
+        bool allowPanel = false;
+        if (regionType == RGN_TYPE_UI && reinterpret_cast<uintptr_t>(region) == g_lastActiveSidebarRegion.load()) {
+            allowPanel = true;
+        } else if (regionType == RGN_TYPE_WINDOW) {
+            if (spacetype == 0 || spacetype == SPACE_PROPERTIES || spacetype == SPACE_USERPREF || spacetype == SPACE_FILE) {
+                allowPanel = true;
+            }
+        }
+        if (allowPanel) {
+            // In block_draw (interface.cc), rect passed to draw_aligned_panel is ALREADY converted
+            // via button_to_pixelrect(&rect, region, block, nullptr) into region-local pixel coordinates.
+            int winX = winrct->xmin + rect->xmin + 24;
+            int winY = winrct->ymin + rect->ymax + 10;
             if (winX < winrct->xmin || winX > winrct->xmax) {
                 return;
             }
@@ -165,26 +187,92 @@ void Hook_draw_aligned_panel(
                 return;
             }
             const void* panel = *reinterpret_cast<const void* const*>(reinterpret_cast<const uint8_t*>(block) + 0x50);
+            bool isClosed = false;
             std::string stateSuffix;
             if (panel != nullptr) {
-                bool isClosed = ((*reinterpret_cast<const uint8_t*>(reinterpret_cast<const uint8_t*>(panel) + 0x82) & 0x04) != 0);
+                isClosed = ((*reinterpret_cast<const uint8_t*>(reinterpret_cast<const uint8_t*>(panel) + 0x82) & 0x04) != 0);
                 stateSuffix = isClosed ? " (свёрнута)" : " (открыта)";
             }
 
+            ULONGLONG nowTick = GetTickCount64();
             NavButtonEntry entry{};
             entry.butPtr = reinterpret_cast<uintptr_t>(panel != nullptr ? panel : block) ^ 0x504E4C00ULL;
             entry.panelPtr = reinterpret_cast<uintptr_t>(panel);
             entry.regionPtr = reinterpret_cast<uintptr_t>(region);
-            entry.areaPtr = 0;
+            entry.areaPtr = reinterpret_cast<uintptr_t>(area);
             entry.winX = winX;
             entry.winY = winY;
             entry.butType = BUT_TYPE_TAB;
             entry.isPopupEntry = false;
             entry.text = "Панель: " + panelTitle + stateSuffix;
-            entry.lastSeenTick = GetTickCount64();
+            entry.lastSeenTick = nowTick;
 
             std::lock_guard<std::mutex> lock(g_navMutex);
             UpsertButtonInList(g_propButtons, entry, true);
+
+            // Also collect child buttons from block->buttons() when the panel is open,
+            // because block_draw skips calling draw_button for buttons scrolled below region->winrct
+            // (!but_pixelrect_in_view), and pairs split-layout left-column labels with right-column controls.
+            if (!isClosed && g_fn_button_to_pixelrect != nullptr) {
+                const auto* blkBytes = reinterpret_cast<const uint8_t*>(block);
+                void* const* beginPtr = *reinterpret_cast<void* const* const*>(blkBytes + 0x10);
+                void* const* endPtr = *reinterpret_cast<void* const* const*>(blkBytes + 0x18);
+                if (beginPtr && endPtr && endPtr >= beginPtr && (endPtr - beginPtr) <= 4096) {
+                    std::string activeRowLabel;
+                    int activeRowY = -999999;
+                    for (void* const* it = beginPtr; it < endPtr; ++it) {
+                        void* b = *it;
+                        if (!b) continue;
+                        const auto* bBytes = reinterpret_cast<const uint8_t*>(b);
+                        int bFlag = *reinterpret_cast<const int*>(bBytes + 0x10);
+                        // Skip UI_HIDDEN (1 << 3) or UI_SCROLLED (1 << 4)
+                        if ((bFlag & ((1 << 3) | (1 << 4))) != 0) continue;
+                        uint8_t bType = *reinterpret_cast<const uint8_t*>(bBytes + 0x1A);
+                        if (bType == BUT_TYPE_SCROLL || bType == BUT_TYPE_ROUNDBOX || bType == BUT_TYPE_LISTBOX ||
+                            (bType >= BUT_TYPE_SEPR && bType <= BUT_TYPE_DECORATOR)) {
+                            continue;
+                        }
+                        BlenderRcti bRect{};
+                        g_fn_button_to_pixelrect(&bRect, region, block, b);
+                        int bWinX = winrct->xmin + (bRect.xmin + bRect.xmax) / 2;
+                        int bWinY = winrct->ymin + (bRect.ymin + bRect.ymax) / 2;
+                        if (bType == BUT_TYPE_LABEL) {
+                            std::string lblStr = reinterpret_cast<const MsvcString*>(bBytes + 0x60)->ToStdString();
+                            if (lblStr.empty()) {
+                                lblStr = reinterpret_cast<const MsvcString*>(bBytes + 0x40)->ToStdString();
+                            }
+                            lblStr = CleanPanelText(lblStr);
+                            if (!lblStr.empty()) {
+                                activeRowLabel = lblStr;
+                                activeRowY = bWinY;
+                            }
+                            continue;
+                        }
+                        std::string bSpoken;
+                        std::string bTip;
+                        QueryNativeButtonInfo(C, b, "", false, false, bSpoken, bTip);
+                        if (bSpoken.empty()) continue;
+                        if (!activeRowLabel.empty() && std::abs(bWinY - activeRowY) <= 10) {
+                            if (bSpoken.find(activeRowLabel) == std::string::npos) {
+                                bSpoken = activeRowLabel + ": " + bSpoken;
+                            }
+                        }
+                        NavButtonEntry bEntry{};
+                        bEntry.butPtr = reinterpret_cast<uintptr_t>(b);
+                        bEntry.panelPtr = 0;
+                        bEntry.regionPtr = reinterpret_cast<uintptr_t>(region);
+                        bEntry.areaPtr = reinterpret_cast<uintptr_t>(area);
+                        bEntry.winX = bWinX;
+                        bEntry.winY = bWinY;
+                        bEntry.butType = bType;
+                        bEntry.isPopupEntry = false;
+                        bEntry.text = bSpoken;
+                        bEntry.tooltip = bTip;
+                        bEntry.lastSeenTick = nowTick;
+                        UpsertButtonInList(g_propButtons, bEntry, true);
+                    }
+                }
+            }
         }
     }
 }
@@ -245,8 +333,8 @@ void Hook_draw_button(const void* C, void* region, void* style, void* but, const
     t_inWidgetDraw = prevInDraw;
     t_currentWidgetText = std::move(prevText);
 
-    // Ignore purely decorative separators/scrollbars/frames, but preserve ViewItem (49).
-    if (butType == BUT_TYPE_SCROLL || butType == BUT_TYPE_ROUNDBOX ||
+    // Ignore purely decorative separators/scrollbars/frames/listbox containers, but preserve ViewItem (49).
+    if (butType == BUT_TYPE_SCROLL || butType == BUT_TYPE_ROUNDBOX || butType == BUT_TYPE_LISTBOX ||
         (butType >= BUT_TYPE_SEPR && butType <= BUT_TYPE_DECORATOR)) {
         return;
     }
@@ -294,6 +382,10 @@ void Hook_draw_button(const void* C, void* region, void* style, void* but, const
             bool isMenu = false;
             if (butBlock != nullptr && g_fn_block_is_menu != nullptr) {
                 isMenu = g_fn_block_is_menu(butBlock);
+                int blkFlag = *reinterpret_cast<const int*>(reinterpret_cast<const uint8_t*>(butBlock) + 0x358);
+                if ((blkFlag & (1 << 20)) != 0) {
+                    isMenu = false;
+                }
             }
             if (isMenu) {
                 g_nativeMenuOpen.store(true);
@@ -305,7 +397,7 @@ void Hook_draw_button(const void* C, void* region, void* style, void* but, const
                 entry.butPtr = reinterpret_cast<uintptr_t>(but);
                 entry.panelPtr = 0;
                 entry.regionPtr = reinterpret_cast<uintptr_t>(region);
-                entry.areaPtr = 0;
+                entry.areaPtr = (C != nullptr && g_fn_CTX_wm_area != nullptr) ? reinterpret_cast<uintptr_t>(g_fn_CTX_wm_area(C)) : 0;
                 entry.winX = winX;
                 entry.winY = winY;
                 entry.butType = butType;
@@ -445,6 +537,7 @@ void Hook_draw_button(const void* C, void* region, void* style, void* but, const
             MsvcString tipMsvc{};
             g_fn_button_string_get_tooltip(&tipMsvc, C, but);
             tooltipText = tipMsvc.ToStdString();
+            tipMsvc.Release();
         }
         if (!tooltipText.empty()) {
             NvdaSpeechEngine::Instance().SetCurrentButtonTooltip(tooltipText);
@@ -516,6 +609,10 @@ extern "C" __declspec(dllexport) int InitBlenderAccessibility() {
     g_fn_CTX_wm_screen                   = reinterpret_cast<pfn_CTX_wm_screen>(syms.fn_CTX_wm_screen);
     g_fn_ED_region_tag_redraw            = reinterpret_cast<pfn_ED_region_tag_redraw>(syms.fn_ED_region_tag_redraw);
     g_fn_CTX_wm_window_set               = reinterpret_cast<pfn_CTX_wm_window_set>(syms.fn_CTX_wm_window_set);
+    g_fn_button_active_free              = reinterpret_cast<pfn_button_active_free>(syms.fn_button_active_free);
+    g_fn_operator_delete                 = reinterpret_cast<pfn_operator_delete>(syms.fn_operator_delete);
+    g_fn_handle_button_activate          = reinterpret_cast<pfn_handle_button_activate>(syms.fn_handle_button_activate);
+    g_fn_apply_but_funcs_after           = reinterpret_cast<pfn_apply_but_funcs_after>(syms.fn_apply_but_funcs_after);
     g_debugNavUi                         = (GetEnvironmentVariableW(L"NVDA_DEBUG_UI", nullptr, 0) > 0);
 
     uint8_t* arena = FunctionInterceptor::AllocateNearAddress(reinterpret_cast<uintptr_t>(hExe));
@@ -524,44 +621,45 @@ extern "C" __declspec(dllexport) int InitBlenderAccessibility() {
     }
     uint8_t* cursor = arena;
 
-    if (syms.fn_BLF_draw) {
-        FunctionInterceptor::InstallDetour(
+    bool coreHooksOk = true;
+    if (!syms.fn_BLF_draw || !FunctionInterceptor::InstallDetour(
             syms.fn_BLF_draw,
             reinterpret_cast<uintptr_t>(&Hook_BLF_draw),
             cursor,
-            reinterpret_cast<void**>(&g_orig_BLF_draw));
+            reinterpret_cast<void**>(&g_orig_BLF_draw))) {
+        coreHooksOk = false;
     }
-    if (syms.fn_BLF_draw_mono) {
-        FunctionInterceptor::InstallDetour(
+    if (!syms.fn_BLF_draw_mono || !FunctionInterceptor::InstallDetour(
             syms.fn_BLF_draw_mono,
             reinterpret_cast<uintptr_t>(&Hook_BLF_draw_mono),
             cursor,
-            reinterpret_cast<void**>(&g_orig_BLF_draw_mono));
+            reinterpret_cast<void**>(&g_orig_BLF_draw_mono))) {
+        coreHooksOk = false;
     }
-    if (syms.fn_draw_button) {
-        FunctionInterceptor::InstallDetour(
+    if (!syms.fn_draw_button || !FunctionInterceptor::InstallDetour(
             syms.fn_draw_button,
             reinterpret_cast<uintptr_t>(&Hook_draw_button),
             cursor,
-            reinterpret_cast<void**>(&g_orig_draw_button));
+            reinterpret_cast<void**>(&g_orig_draw_button))) {
+        coreHooksOk = false;
     }
-    if (syms.fn_draw_menu_item) {
-        FunctionInterceptor::InstallDetour(
+    if (!syms.fn_draw_menu_item || !FunctionInterceptor::InstallDetour(
             syms.fn_draw_menu_item,
             reinterpret_cast<uintptr_t>(&Hook_draw_menu_item),
             cursor,
-            reinterpret_cast<void**>(&g_orig_draw_menu_item));
+            reinterpret_cast<void**>(&g_orig_draw_menu_item))) {
+        coreHooksOk = false;
     }
-    if (syms.fn_button_activate_over) {
-        FunctionInterceptor::InstallDetour(
+    if (!syms.fn_button_activate_over || !FunctionInterceptor::InstallDetour(
             syms.fn_button_activate_over,
             reinterpret_cast<uintptr_t>(&Hook_button_activate_over),
             cursor,
-            reinterpret_cast<void**>(&g_orig_button_activate_over));
+            reinterpret_cast<void**>(&g_orig_button_activate_over))) {
+        coreHooksOk = false;
     }
 
     int flags = 0;
-    if (syms.fn_CTX_wm_window) {
+    if (coreHooksOk && syms.fn_CTX_wm_window) {
         flags |= 1;
     }
     if (syms.fn_draw_aligned_panel) {
@@ -586,7 +684,8 @@ extern "C" __declspec(dllexport) int InitBlenderAccessibility() {
             flags |= 16;
         }
     }
-    if (syms.fn_button_execute && syms.fn_button_activate_event && syms.fn_CTX_wm_screen && syms.fn_ED_region_tag_redraw) {
+    if (syms.fn_button_execute && syms.fn_button_activate_event && syms.fn_CTX_wm_screen &&
+        syms.fn_ED_region_tag_redraw && syms.fn_handle_button_activate && syms.fn_apply_but_funcs_after) {
         flags |= 32;
     }
     if (syms.fn_s_wndProc) {
@@ -599,6 +698,7 @@ extern "C" __declspec(dllexport) int InitBlenderAccessibility() {
             flags |= 64;
         }
     }
+    FunctionInterceptor::SealExecutableArena(arena, 4096);
     g_hookFlags.store(flags);
 
     g_mainThreadId = GetCurrentThreadId();
@@ -634,6 +734,10 @@ extern "C" __declspec(dllexport) int IsBlenderPopupOpen() {
     bool inNativeMenu = false;
     bool inDialogPopup = false;
     return QueryLivePopupState(inSearchMenu, inNativeMenu, inDialogPopup) ? 1 : 0;
+}
+
+extern "C" __declspec(dllexport) int IsBlenderTextEditing() {
+    return IsEditingTextNow() ? 1 : 0;
 }
 
 extern "C" __declspec(dllexport) void CenterMouseInView3D() {

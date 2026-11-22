@@ -17,6 +17,9 @@ struct BlenderRcti {
     int ymax;
 };
 
+typedef void (*pfn_operator_delete)(void* ptr);
+inline pfn_operator_delete g_fn_operator_delete = nullptr;
+
 struct MsvcString {
     union {
         char  buf[16];
@@ -30,6 +33,15 @@ struct MsvcString {
         const char* data = (capacity <= 15) ? buf : ptr;
         if (!data) return std::string();
         return std::string(data, size);
+    }
+
+    void Release() {
+        if (capacity >= 16 && capacity < 4000 && ptr != nullptr && g_fn_operator_delete != nullptr) {
+            g_fn_operator_delete(ptr);
+        }
+        ptr = nullptr;
+        size = 0;
+        capacity = 15;
     }
 };
 
@@ -96,6 +108,9 @@ typedef void* (*pfn_CTX_wm_region)(const void* C);
 typedef void* (*pfn_CTX_wm_screen)(const void* C);
 typedef void (*pfn_ED_region_tag_redraw)(void* region);
 typedef void (*pfn_CTX_wm_window_set)(void* C, void* win);
+typedef void (*pfn_button_active_free)(const void* C, void* but);
+typedef void (*pfn_handle_button_activate)(void* C, void* region, void* but, int type);
+typedef void (*pfn_apply_but_funcs_after)(void* C);
 
 inline pfn_BLF_draw                        g_orig_BLF_draw = nullptr;
 inline pfn_BLF_draw_mono                   g_orig_BLF_draw_mono = nullptr;
@@ -131,6 +146,15 @@ inline pfn_CTX_wm_region                   g_fn_CTX_wm_region = nullptr;
 inline pfn_CTX_wm_screen                   g_fn_CTX_wm_screen = nullptr;
 inline pfn_ED_region_tag_redraw            g_fn_ED_region_tag_redraw = nullptr;
 inline pfn_CTX_wm_window_set               g_fn_CTX_wm_window_set = nullptr;
+inline pfn_button_active_free              g_fn_button_active_free = nullptr;
+inline pfn_handle_button_activate          g_fn_handle_button_activate = nullptr;
+inline pfn_apply_but_funcs_after           g_fn_apply_but_funcs_after = nullptr;
+
+constexpr int BUTTON_ACTIVATE_OVER         = 0;
+constexpr int BUTTON_ACTIVATE              = 1;
+constexpr int BUTTON_ACTIVATE_APPLY        = 2;
+constexpr int BUTTON_ACTIVATE_TEXT_EDITING = 3;
+constexpr int BUTTON_ACTIVATE_OPEN         = 4;
 
 constexpr UINT WM_APP_NVDA_ACTIVATE        = WM_APP + 0x77;
 
@@ -185,6 +209,7 @@ constexpr uint8_t BUT_TYPE_ICONTOG    = 12;
 constexpr uint8_t BUT_TYPE_ICONTOGN   = 13;
 constexpr uint8_t BUT_TYPE_CHECKBOX   = 14;
 constexpr uint8_t BUT_TYPE_CHECKBOXN  = 15;
+constexpr uint8_t BUT_TYPE_COLOR      = 16;
 constexpr uint8_t BUT_TYPE_OPTION     = 16;
 constexpr uint8_t BUT_TYPE_TAB        = 17;
 constexpr uint8_t BUT_TYPE_POPOVER    = 18;
@@ -193,6 +218,8 @@ constexpr uint8_t BUT_TYPE_BLOCK      = 20;
 constexpr uint8_t BUT_TYPE_LABEL      = 21;
 constexpr uint8_t BUT_TYPE_PULLDOWN   = 24;
 constexpr uint8_t BUT_TYPE_ROUNDBOX   = 25;
+constexpr uint8_t BUT_TYPE_LISTBOX    = 30;
+constexpr uint8_t BUT_TYPE_LISTROW    = 31;
 constexpr uint8_t BUT_TYPE_SEARCHMENU = 34;
 constexpr uint8_t BUT_TYPE_SEPR       = 44;
 constexpr uint8_t BUT_TYPE_SEPR_LINE  = 45;
@@ -285,15 +312,6 @@ inline HHOOK                       g_keyboardHook = nullptr;
 inline DWORD                       g_mainThreadId = 0;
 inline std::atomic<int>            g_hookFlags{0};
 
-inline bool IsEditingTextNow() {
-    if (!g_isEditingText.load()) return false;
-    if (GetTickCount64() - g_lastEditDrawTick.load() > 900ULL) {
-        g_isEditingText.store(false);
-        return false;
-    }
-    return true;
-}
-
 inline void* GetActiveWindowScreenSafe(void* win) {
     if (!win) return nullptr;
     void* hook = *reinterpret_cast<void* const*>(reinterpret_cast<const uint8_t*>(win) + 0x70);
@@ -319,6 +337,75 @@ inline bool ForEachLiveScreen(void* C, Fn&& fn) {
         win = *reinterpret_cast<void* const*>(win);
         ++wCount;
     }
+    return false;
+}
+
+inline bool HasLiveTextEditButtonOnScreen() {
+    void* C = g_lastBlenderContext.load();
+    if (!C) return false;
+    bool foundEdit = false;
+    auto checkRegion = [&](void* region) -> bool {
+        if (!region) return false;
+        const void* runtime = *reinterpret_cast<const void* const*>(reinterpret_cast<const uint8_t*>(region) + 0x138);
+        if (!runtime) return false;
+        const void* blk = *reinterpret_cast<const void* const*>(reinterpret_cast<const uint8_t*>(runtime) + 0x1f8);
+        int bCount = 0;
+        while (blk && bCount < 128) {
+            const auto* blkBytes = reinterpret_cast<const uint8_t*>(blk);
+            void* const* beginPtr = *reinterpret_cast<void* const* const*>(blkBytes + 0x10);
+            void* const* endPtr = *reinterpret_cast<void* const* const*>(blkBytes + 0x18);
+            if (beginPtr && endPtr && endPtr >= beginPtr && (endPtr - beginPtr) <= 8192) {
+                for (void* const* it = beginPtr; it < endPtr; ++it) {
+                    const void* but = *it;
+                    if (!but) continue;
+                    const char* editStr = *reinterpret_cast<const char* const*>(reinterpret_cast<const uint8_t*>(but) + 0x2C0);
+                    if (editStr != nullptr) {
+                        foundEdit = true;
+                        return true;
+                    }
+                }
+            }
+            blk = *reinterpret_cast<const void* const*>(blk);
+            ++bCount;
+        }
+        return false;
+    };
+    ForEachLiveScreen(C, [&](void*, void* scr) -> bool {
+        void* r = *reinterpret_cast<void* const*>(reinterpret_cast<const uint8_t*>(scr) + 0x1c8);
+        int rCount = 0;
+        while (r && rCount < 64) {
+            if (checkRegion(r)) return true;
+            r = *reinterpret_cast<void* const*>(r);
+            ++rCount;
+        }
+        void* area = *reinterpret_cast<void* const*>(reinterpret_cast<const uint8_t*>(scr) + 0x1b8);
+        int aCount = 0;
+        while (area && aCount < 64) {
+            void* ar = *reinterpret_cast<void* const*>(reinterpret_cast<const uint8_t*>(area) + 0x80);
+            int arCount = 0;
+            while (ar && arCount < 64) {
+                if (checkRegion(ar)) return true;
+                ar = *reinterpret_cast<void* const*>(ar);
+                ++arCount;
+            }
+            area = *reinterpret_cast<void* const*>(area);
+            ++aCount;
+        }
+        return false;
+    });
+    return foundEdit;
+}
+
+inline bool IsEditingTextNow() {
+    if (HasLiveTextEditButtonOnScreen()) {
+        g_isEditingText.store(true);
+        g_lastEditDrawTick.store(GetTickCount64());
+        return true;
+    }
+    if (g_isEditingText.load() && (GetTickCount64() - g_lastEditDrawTick.load() <= 250ULL)) {
+        return true;
+    }
+    g_isEditingText.store(false);
     return false;
 }
 
@@ -390,10 +477,13 @@ inline bool HasLivePopupRegionOnScreen(bool* outIsMenu = nullptr) {
                     const void* blk = *reinterpret_cast<const void* const*>(reinterpret_cast<const uint8_t*>(runtime) + 0x1f8);
                     int bCount = 0;
                     while (blk && bCount < 64) {
+                        const auto* blkBytes = reinterpret_cast<const uint8_t*>(blk);
                         bool isBlkMenu = (g_fn_block_is_menu != nullptr) && g_fn_block_is_menu(blk);
-                        bool isBlkPopup = isBlkMenu || ((g_fn_block_is_popup_any != nullptr) && g_fn_block_is_popup_any(blk));
+                        int blkFlag = *reinterpret_cast<const int*>(blkBytes + 0x358);
+                        bool isPieMenu = ((blkFlag & (1 << 20)) != 0);
+                        bool isBlkPopup = isBlkMenu || isPieMenu || ((g_fn_block_is_popup_any != nullptr) && g_fn_block_is_popup_any(blk));
                         if (isBlkPopup) {
-                            if (outIsMenu) *outIsMenu = isBlkMenu;
+                            if (outIsMenu) *outIsMenu = (isBlkMenu && !isPieMenu);
                             foundPopup = true;
                             return true;
                         }
@@ -522,31 +612,66 @@ inline bool ValidateTargetInRegion(
     uintptr_t targetPanel,
     uintptr_t targetBut,
     void*& outPanel,
-    void*& outBut)
+    void*& outBut,
+    bool requireActiveBlock = false,
+    uint8_t fallbackButType = 0,
+    const std::string* fallbackText = nullptr,
+    void** outBlock = nullptr)
 {
     outPanel = nullptr;
     outBut = nullptr;
+    if (outBlock) *outBlock = nullptr;
     if (!region) return false;
     const void* runtime = *reinterpret_cast<const void* const*>(reinterpret_cast<const uint8_t*>(region) + 0x138);
     if (!runtime) return false;
     const void* blk = *reinterpret_cast<const void* const*>(reinterpret_cast<const uint8_t*>(runtime) + 0x1f8);
     int bCount = 0;
+    void* typeMatchCandidate = nullptr;
+    void* typeMatchBlock = nullptr;
+    int typeMatchCount = 0;
     while (blk && bCount < 128) {
         const auto* blkBytes = reinterpret_cast<const uint8_t*>(blk);
-        if (targetPanel != 0) {
-            void* pnl = *reinterpret_cast<void* const*>(blkBytes + 0x50);
-            if (reinterpret_cast<uintptr_t>(pnl) == targetPanel) {
-                outPanel = pnl;
-                return true;
-            }
-        } else if (targetBut != 0) {
-            void* const* beginPtr = *reinterpret_cast<void* const* const*>(blkBytes + 0x10);
-            void* const* endPtr = *reinterpret_cast<void* const* const*>(blkBytes + 0x18);
-            if (beginPtr && endPtr && endPtr >= beginPtr && (endPtr - beginPtr) <= 8192) {
-                for (void* const* it = beginPtr; it < endPtr; ++it) {
-                    if (reinterpret_cast<uintptr_t>(*it) == targetBut) {
-                        outBut = *it;
-                        return true;
+        const bool isBlockActive = (*reinterpret_cast<const uint8_t*>(blkBytes + 0x379) != 0);
+        if (!requireActiveBlock || isBlockActive) {
+            if (targetPanel != 0) {
+                void* pnl = *reinterpret_cast<void* const*>(blkBytes + 0x50);
+                if (reinterpret_cast<uintptr_t>(pnl) == targetPanel) {
+                    outPanel = pnl;
+                    if (outBlock) *outBlock = const_cast<void*>(blk);
+                    return true;
+                }
+            } else if (targetBut != 0) {
+                void* const* beginPtr = *reinterpret_cast<void* const* const*>(blkBytes + 0x10);
+                void* const* endPtr = *reinterpret_cast<void* const* const*>(blkBytes + 0x18);
+                if (beginPtr && endPtr && endPtr >= beginPtr && (endPtr - beginPtr) <= 8192) {
+                    for (void* const* it = beginPtr; it < endPtr; ++it) {
+                        void* b = *it;
+                        if (!b) continue;
+                        if (reinterpret_cast<uintptr_t>(b) == targetBut) {
+                            outBut = b;
+                            if (outBlock) *outBlock = const_cast<void*>(blk);
+                            return true;
+                        }
+                        if (!requireActiveBlock && fallbackButType != 0) {
+                            const auto* bBytes = reinterpret_cast<const uint8_t*>(b);
+                            uint8_t bType = *reinterpret_cast<const uint8_t*>(bBytes + 0x1A);
+                            if (bType == fallbackButType) {
+                                if (fallbackText && !fallbackText->empty()) {
+                                    std::string s1 = reinterpret_cast<const MsvcString*>(bBytes + 0x40)->ToStdString();
+                                    std::string s2 = reinterpret_cast<const MsvcString*>(bBytes + 0x60)->ToStdString();
+                                    if ((!s1.empty() && fallbackText->find(s1) != std::string::npos) ||
+                                        (!s2.empty() && fallbackText->find(s2) != std::string::npos))
+                                    {
+                                        outBut = b;
+                                        if (outBlock) *outBlock = const_cast<void*>(blk);
+                                        return true;
+                                    }
+                                }
+                                typeMatchCandidate = b;
+                                typeMatchBlock = const_cast<void*>(blk);
+                                ++typeMatchCount;
+                            }
+                        }
                     }
                 }
             }
@@ -554,7 +679,28 @@ inline bool ValidateTargetInRegion(
         blk = *reinterpret_cast<const void* const*>(blk);
         ++bCount;
     }
+    if (!requireActiveBlock && targetPanel == 0 && typeMatchCount == 1 && typeMatchCandidate != nullptr) {
+        outBut = typeMatchCandidate;
+        if (outBlock) *outBlock = typeMatchBlock;
+        return true;
+    }
     return false;
+}
+
+inline bool IsTextOrNumberEditButton(uint8_t butType) {
+    return butType == BUT_TYPE_TEXT ||
+           butType == BUT_TYPE_TEXTBOX ||
+           butType == BUT_TYPE_NUM ||
+           butType == BUT_TYPE_NUMSLIDER ||
+           butType == BUT_TYPE_SEARCHMENU;
+}
+
+inline bool IsMenuOrPopoverOpenButton(uint8_t butType) {
+    return butType == BUT_TYPE_MENU ||
+           butType == BUT_TYPE_POPOVER ||
+           butType == BUT_TYPE_BLOCK ||
+           butType == BUT_TYPE_PULLDOWN ||
+           butType == BUT_TYPE_COLOR;
 }
 
 inline bool ShouldExecuteButtonDirectly(uint8_t butType) {
@@ -569,11 +715,37 @@ inline bool ShouldExecuteButtonDirectly(uint8_t butType) {
         case BUT_TYPE_ICONTOGN:
         case BUT_TYPE_CHECKBOX:
         case BUT_TYPE_CHECKBOXN:
-        case BUT_TYPE_OPTION:
         case BUT_TYPE_TAB:
+        case BUT_TYPE_LISTROW:
+        case BUT_TYPE_VIEW_ITEM:
             return true;
         default:
             return false;
+    }
+}
+
+inline void FreeActiveButtonsInRegion(const void* C, void* region, const void* exceptBut = nullptr) {
+    if (!region || !g_fn_button_active_free) return;
+    const void* runtime = *reinterpret_cast<const void* const*>(reinterpret_cast<const uint8_t*>(region) + 0x138);
+    if (!runtime) return;
+    const void* blk = *reinterpret_cast<const void* const*>(reinterpret_cast<const uint8_t*>(runtime) + 0x1f8);
+    int bCount = 0;
+    while (blk && bCount < 128) {
+        const auto* blkBytes = reinterpret_cast<const uint8_t*>(blk);
+        void* const* beginPtr = *reinterpret_cast<void* const* const*>(blkBytes + 0x10);
+        void* const* endPtr = *reinterpret_cast<void* const* const*>(blkBytes + 0x18);
+        if (beginPtr && endPtr && endPtr >= beginPtr && (endPtr - beginPtr) <= 8192) {
+            for (void* const* it = beginPtr; it < endPtr; ++it) {
+                void* but = *it;
+                if (!but || but == exceptBut) continue;
+                void* act = *reinterpret_cast<void* const*>(reinterpret_cast<const uint8_t*>(but) + 0x2A8);
+                if (act != nullptr) {
+                    g_fn_button_active_free(C, but);
+                }
+            }
+        }
+        blk = *reinterpret_cast<const void* const*>(blk);
+        ++bCount;
     }
 }
 
@@ -597,6 +769,8 @@ inline int ExecutePendingUiAction() {
     void* liveRegion = nullptr;
     void* livePanel = nullptr;
     void* liveBut = nullptr;
+    void* liveBlock = nullptr;
+    void* targetScr = nullptr;
 
     auto searchScreen = [&](void* scr) -> bool {
         if (!scr) return false;
@@ -605,13 +779,35 @@ inline int ExecutePendingUiAction() {
             int rCount = 0;
             while (r && rCount < 64) {
                 if ((action.regionPtr == 0 || reinterpret_cast<uintptr_t>(r) == action.regionPtr) &&
-                    ValidateTargetInRegion(r, action.panelPtr, action.butPtr, livePanel, liveBut))
+                    ValidateTargetInRegion(r, action.panelPtr, action.butPtr, livePanel, liveBut, false, action.butType, &action.text, &liveBlock))
                 {
                     liveRegion = r;
-                    return true;
+                    break;
                 }
                 r = *reinterpret_cast<void* const*>(r);
                 ++rCount;
+            }
+            if (liveRegion) {
+                void* area = *reinterpret_cast<void* const*>(reinterpret_cast<const uint8_t*>(scr) + 0x1b8);
+                int aCount = 0;
+                void* fallbackView3d = nullptr;
+                while (area && aCount < 64) {
+                    if (action.areaPtr != 0 && reinterpret_cast<uintptr_t>(area) == action.areaPtr) {
+                        liveArea = area;
+                        break;
+                    }
+                    char st = *reinterpret_cast<const char*>(reinterpret_cast<const uint8_t*>(area) + 0x48);
+                    if (st == SPACE_VIEW3D && !fallbackView3d) {
+                        fallbackView3d = area;
+                    }
+                    area = *reinterpret_cast<void* const*>(area);
+                    ++aCount;
+                }
+                if (!liveArea) {
+                    liveArea = fallbackView3d ? fallbackView3d : *reinterpret_cast<void* const*>(reinterpret_cast<const uint8_t*>(scr) + 0x1b8);
+                }
+                targetScr = scr;
+                return true;
             }
         }
         void* area = *reinterpret_cast<void* const*>(reinterpret_cast<const uint8_t*>(scr) + 0x1b8);
@@ -622,10 +818,11 @@ inline int ExecutePendingUiAction() {
                 int rCount = 0;
                 while (r && rCount < 64) {
                     if ((action.regionPtr == 0 || reinterpret_cast<uintptr_t>(r) == action.regionPtr) &&
-                        ValidateTargetInRegion(r, action.panelPtr, action.butPtr, livePanel, liveBut))
+                        ValidateTargetInRegion(r, action.panelPtr, action.butPtr, livePanel, liveBut, false, 0, nullptr, &liveBlock))
                     {
                         liveArea = area;
                         liveRegion = r;
+                        targetScr = scr;
                         return true;
                     }
                     r = *reinterpret_cast<void* const*>(r);
@@ -676,12 +873,28 @@ inline int ExecutePendingUiAction() {
         g_fn_CTX_wm_area_set(C, liveArea);
     }
     if (g_fn_CTX_wm_region_set) {
-        g_fn_CTX_wm_region_set(C, liveRegion);
+        void* ctxRegion = liveRegion;
+        if (action.isPopupEntry && liveArea != nullptr) {
+            void* ar = *reinterpret_cast<void* const*>(reinterpret_cast<const uint8_t*>(liveArea) + 0x80);
+            int arCount = 0;
+            while (ar && arCount < 32) {
+                short rType = *reinterpret_cast<const short*>(reinterpret_cast<const uint8_t*>(ar) + 0xC0);
+                if (rType == RGN_TYPE_WINDOW) {
+                    ctxRegion = ar;
+                    break;
+                }
+                ar = *reinterpret_cast<void* const*>(ar);
+                ++arCount;
+            }
+        }
+        g_fn_CTX_wm_region_set(C, ctxRegion);
     }
 
     int status = 0;
     if (livePanel) {
         uint8_t* flagPtr = reinterpret_cast<uint8_t*>(livePanel) + 0x82;
+        uint16_t* runtimeFlagPtr = reinterpret_cast<uint16_t*>(reinterpret_cast<uint8_t*>(livePanel) + 0x84);
+        *runtimeFlagPtr &= ~static_cast<uint16_t>(1 << 6); // Clear PANEL_USE_CLOSED_FROM_SEARCH
         *flagPtr ^= 0x04;
         bool nowClosed = ((*flagPtr & 0x04) != 0);
         if (g_fn_ED_region_tag_redraw) {
@@ -712,23 +925,108 @@ inline int ExecutePendingUiAction() {
         status = 100;
     } else if (liveBut) {
         uint8_t realType = *reinterpret_cast<const uint8_t*>(reinterpret_cast<const uint8_t*>(liveBut) + 0x1A);
+        const char* existingEditStr = *reinterpret_cast<const char* const*>(reinterpret_cast<const uint8_t*>(liveBut) + 0x2C0);
         g_lastActivatedButton.store(liveBut);
-        if (realType == BUT_TYPE_TEXT && g_fn_textbutton_activate_but) {
-            if (!g_fn_textbutton_activate_but(C, liveBut) && g_fn_button_activate_event) {
-                g_fn_button_activate_event(C, liveRegion, liveBut);
-                status = 200 + realType;
-            } else {
+
+        if (IsTextOrNumberEditButton(realType)) {
+            if (existingEditStr != nullptr) {
+                // Already in text-editing mode (e.g. via activate_init): just clear any competing hover buttons in region.
+                FreeActiveButtonsInRegion(C, liveRegion, liveBut);
+                g_isEditingText.store(true);
+                g_lastEditDrawTick.store(GetTickCount64());
                 status = 100 + realType;
+            } else {
+                FreeActiveButtonsInRegion(C, liveRegion);
+                if (g_fn_handle_button_activate) {
+                    g_fn_handle_button_activate(C, liveRegion, liveBut, BUTTON_ACTIVATE_TEXT_EDITING);
+                    g_isEditingText.store(true);
+                    g_lastEditDrawTick.store(GetTickCount64());
+                    status = 100 + realType;
+                } else if (g_fn_button_activate_event) {
+                    g_fn_button_activate_event(C, liveRegion, liveBut);
+                    g_isEditingText.store(true);
+                    g_lastEditDrawTick.store(GetTickCount64());
+                    status = 200 + realType;
+                }
             }
-        } else if (ShouldExecuteButtonDirectly(realType) && g_fn_button_execute) {
-            g_fn_button_execute(C, liveRegion, liveBut);
-            status = 300 + realType;
-        } else if (g_fn_button_activate_event) {
-            g_fn_button_activate_event(C, liveRegion, liveBut);
-            status = 400 + realType;
+        } else {
+            FreeActiveButtonsInRegion(C, liveRegion);
+            if (IsMenuOrPopoverOpenButton(realType)) {
+                if (g_fn_handle_button_activate) {
+                    g_fn_handle_button_activate(C, liveRegion, liveBut, BUTTON_ACTIVATE_OPEN);
+                    status = 200 + realType;
+                } else if (g_fn_button_activate_event) {
+                    g_fn_button_activate_event(C, liveRegion, liveBut);
+                    status = 400 + realType;
+                }
+            } else if (ShouldExecuteButtonDirectly(realType) && g_fn_button_execute) {
+                void* butBlock = liveBlock;
+                if (butBlock == nullptr) {
+                    butBlock = *reinterpret_cast<void* const*>(reinterpret_cast<const uint8_t*>(liveBut) + 0x288);
+                }
+                bool isPieBlock = false;
+                if (butBlock != nullptr) {
+                    int blkFlag = *reinterpret_cast<const int*>(reinterpret_cast<const uint8_t*>(butBlock) + 0x358);
+                    isPieBlock = ((blkFlag & (1 << 20)) != 0);
+                }
+                g_fn_button_execute(C, liveRegion, liveBut);
+                if (isPieBlock && butBlock != nullptr) {
+                    void* popupHandle = *reinterpret_cast<void* const*>(reinterpret_cast<const uint8_t*>(butBlock) + 0x3B0);
+                    if (popupHandle != nullptr) {
+                        *reinterpret_cast<int*>(reinterpret_cast<uint8_t*>(popupHandle) + 0xB8) = 2; // RETURN_OK
+                    }
+                }
+                if (g_fn_apply_but_funcs_after) {
+                    g_fn_apply_but_funcs_after(C);
+                }
+                status = 300 + realType;
+                if (!action.isPopupEntry && realType != BUT_TYPE_TAB && !action.text.empty()) {
+                    if (realType == BUT_TYPE_CHECKBOX || realType == BUT_TYPE_CHECKBOXN) {
+                        std::string toggledText = action.text;
+                        const std::string onTag = " (включено)";
+                        const std::string offTag = " (выключено)";
+                        size_t pOn = toggledText.rfind(onTag);
+                        size_t pOff = toggledText.rfind(offTag);
+                        if (pOn != std::string::npos) {
+                            toggledText.replace(pOn, onTag.size(), offTag);
+                        } else if (pOff != std::string::npos) {
+                            toggledText.replace(pOff, offTag.size(), onTag);
+                        }
+                        NvdaSpeechEngine::Instance().SpeakDirect(toggledText, true);
+                    } else if (realType == BUT_TYPE_ROW || realType == BUT_TYPE_LISTROW || realType == BUT_TYPE_VIEW_ITEM) {
+                        NvdaSpeechEngine::Instance().SpeakDirect("Выбрано: " + action.text, true);
+                    } else {
+                        NvdaSpeechEngine::Instance().SpeakDirect("Выполнено: " + action.text, true);
+                    }
+                }
+            } else if (g_fn_handle_button_activate) {
+                g_fn_handle_button_activate(C, liveRegion, liveBut, BUTTON_ACTIVATE_APPLY);
+                status = 400 + realType;
+            } else if (g_fn_button_activate_event) {
+                g_fn_button_activate_event(C, liveRegion, liveBut);
+                if (g_fn_apply_but_funcs_after) {
+                    g_fn_apply_but_funcs_after(C);
+                }
+                status = 400 + realType;
+            }
         }
         if (g_fn_ED_region_tag_redraw) {
-            g_fn_ED_region_tag_redraw(liveRegion);
+            bool regionAlive = !action.isPopupEntry;
+            if (!regionAlive && targetScr != nullptr) {
+                void* rCheck = *reinterpret_cast<void* const*>(reinterpret_cast<const uint8_t*>(targetScr) + 0x1c8);
+                int rIdx = 0;
+                while (rCheck && rIdx < 64) {
+                    if (rCheck == liveRegion) {
+                        regionAlive = true;
+                        break;
+                    }
+                    rCheck = *reinterpret_cast<void* const*>(rCheck);
+                    ++rIdx;
+                }
+            }
+            if (regionAlive) {
+                g_fn_ED_region_tag_redraw(liveRegion);
+            }
         }
     }
 

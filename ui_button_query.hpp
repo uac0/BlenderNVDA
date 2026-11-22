@@ -117,11 +117,13 @@ inline void QueryNativeButtonInfo(
             MsvcString tmp{};
             g_fn_button_string_get_tooltip_label(&tmp, but);
             tipLabel = tmp.ToStdString();
+            tmp.Release();
         }
         if (tipLabel.empty() && g_fn_button_string_get_label) {
             MsvcString tmp{};
             g_fn_button_string_get_label(&tmp, but);
             tipLabel = tmp.ToStdString();
+            tmp.Release();
         }
     }
 
@@ -131,6 +133,17 @@ inline void QueryNativeButtonInfo(
         std::string tabTitle = !enumName.empty() ? enumName : (!primaryLabel.empty() ? primaryLabel : drawStr);
         if (!tabTitle.empty()) {
             outSpokenText = "Вкладка: " + tabTitle;
+        }
+    } else if (butType == BUT_TYPE_LISTROW) {
+        float rowIdxF = *reinterpret_cast<const float*>(butBytes + 0xA4);
+        int slotNum = (rowIdxF >= 0.0f && rowIdxF < 10000.0f) ? (static_cast<int>(std::lround(rowIdxF)) + 1) : 1;
+        bool isSelected = ((butFlag & (BLENDER_UI_SELECT | BLENDER_UI_SELECT_DRAW)) != 0);
+        outSpokenText = "Слот списка " + std::to_string(slotNum);
+        if (!drawStr.empty()) {
+            outSpokenText += ": " + drawStr;
+        }
+        if (isSelected) {
+            outSpokenText += " (выбран)";
         }
     } else if (!primaryLabel.empty() && !drawStr.empty()) {
         if (drawStr.find(primaryLabel) == 0 || primaryLabel.find(drawStr) == 0) {
@@ -172,7 +185,7 @@ inline void QueryNativeButtonInfo(
 inline void UpsertButtonInList(std::vector<NavButtonEntry>& list, const NavButtonEntry& entry, bool sortVertical) {
     ULONGLONG now = entry.lastSeenTick;
     // Keep buttons across pauses and partial redraws for 15 seconds, while immediately pruning
-    // stale widgets from closed tabs once they disappear from the region's live uiblocks.
+    // stale widgets from closed tabs or previous layout passes (where block->active == false during draw).
     list.erase(
         std::remove_if(list.begin(), list.end(),
             [now, &entry](const NavButtonEntry& b) {
@@ -182,7 +195,7 @@ inline void UpsertButtonInList(std::vector<NavButtonEntry>& list, const NavButto
                 if (entry.regionPtr != 0 && b.regionPtr == entry.regionPtr) {
                     void* tmpPanel = nullptr;
                     void* tmpBut = nullptr;
-                    if (!ValidateTargetInRegion(reinterpret_cast<void*>(entry.regionPtr), b.panelPtr, b.butPtr, tmpPanel, tmpBut)) {
+                    if (!ValidateTargetInRegion(reinterpret_cast<void*>(entry.regionPtr), b.panelPtr, b.butPtr, tmpPanel, tmpBut, true)) {
                         return true;
                     }
                 }
@@ -199,6 +212,7 @@ inline void UpsertButtonInList(std::vector<NavButtonEntry>& list, const NavButto
                         (std::abs(b.winX - entry.winX) < 5 && std::abs(b.winY - entry.winY) < 5);
         if (ptrMatch || posMatch) {
             bool samePos = (std::abs(b.winX - entry.winX) < 5 && std::abs(b.winY - entry.winY) < 5);
+            uintptr_t oldButPtr = b.butPtr;
             b.butPtr = entry.butPtr;
             b.panelPtr = entry.panelPtr;
             b.regionPtr = entry.regionPtr;
@@ -210,6 +224,16 @@ inline void UpsertButtonInList(std::vector<NavButtonEntry>& list, const NavButto
             b.text = entry.text;
             b.tooltip = entry.tooltip;
             b.lastSeenTick = entry.lastSeenTick;
+            if (g_hasLastFocusedButton.load()) {
+                bool wasFocused = (b.panelPtr != 0)
+                    ? (g_lastFocusedButton.panelPtr == b.panelPtr)
+                    : (g_lastFocusedButton.panelPtr == 0 &&
+                       (g_lastFocusedButton.butPtr == oldButPtr ||
+                        (g_lastFocusedButton.butType == b.butType && g_lastFocusedButton.text == b.text)));
+                if (wasFocused) {
+                    g_lastFocusedButton = b;
+                }
+            }
             if (samePos) {
                 return;
             }
@@ -219,6 +243,13 @@ inline void UpsertButtonInList(std::vector<NavButtonEntry>& list, const NavButto
     }
     if (!updatedMoved) {
         list.push_back(entry);
+        if (g_hasLastFocusedButton.load() && entry.panelPtr == 0 &&
+            g_lastFocusedButton.panelPtr == 0 &&
+            g_lastFocusedButton.butType == entry.butType &&
+            g_lastFocusedButton.text == entry.text)
+        {
+            g_lastFocusedButton = entry;
+        }
     }
 
     if (sortVertical) {
@@ -270,6 +301,10 @@ inline bool StepButtonVector(std::vector<NavButtonEntry>& list, int& idx, int st
         target = list[idx];
         g_lastFocusedButton = target;
         g_hasLastFocusedButton.store(true);
+        if (clickOnStep && &list == &g_propTabs) {
+            g_propButtons.clear();
+            g_propButtonIdx = 0;
+        }
     }
 
     if (clickOnStep) {
@@ -307,6 +342,7 @@ inline bool ActivateCurrentZoneButton() {
                 activeList = &g_topMenuButtons;
             }
             if (activeList != nullptr) {
+                bool refreshed = false;
                 for (const auto& entry : *activeList) {
                     bool ptrSame = (target.panelPtr != 0)
                         ? (entry.panelPtr == target.panelPtr)
@@ -314,7 +350,18 @@ inline bool ActivateCurrentZoneButton() {
                     if (ptrSame) {
                         target = entry;
                         g_lastFocusedButton = entry;
+                        refreshed = true;
                         break;
+                    }
+                }
+                if (!refreshed && target.panelPtr == 0 && !target.text.empty()) {
+                    for (const auto& entry : *activeList) {
+                        if (entry.panelPtr == 0 && entry.butType == target.butType && entry.text == target.text) {
+                            target = entry;
+                            g_lastFocusedButton = entry;
+                            refreshed = true;
+                            break;
+                        }
                     }
                 }
             }
@@ -352,26 +399,8 @@ inline void CycleMainZone(int step) {
             "3D-сцена. Стрелки и PageUp PageDown: шаг, Alt+Стрелки: поворот, F: что впереди, C: координаты, E: захват детали, L: метка детали, J: кадр и свет, V: скан формы, F10: снимок, Shift+P: разделы и вкладки, N: ввод От и До, Shift+A: добавить",
             true);
     } else if (nextZone == 1) {
-        NavButtonEntry first{};
-        bool hasBtn = false;
-        {
-            std::lock_guard<std::mutex> lock(g_navMutex);
-            if (!g_outlinerButtons.empty()) {
-                if (g_outlinerIdx < 0 || g_outlinerIdx >= static_cast<int>(g_outlinerButtons.size())) g_outlinerIdx = 0;
-                first = g_outlinerButtons[g_outlinerIdx];
-                hasBtn = true;
-            }
-        }
-        if (hasBtn) {
-            {
-                std::lock_guard<std::mutex> lock(g_navMutex);
-                g_lastFocusedButton = first;
-                g_hasLastFocusedButton.store(true);
-            }
-            NvdaSpeechEngine::Instance().SpeakDirect("Список объектов сцены: " + first.text, true);
-        } else {
-            NvdaSpeechEngine::Instance().SpeakDirect("Список объектов сцены. Стрелки Вверх и Вниз: выбор объекта", true);
-        }
+        MoveCursorToWindowPos(g_view3dCenterX.load(), g_view3dCenterY.load());
+        NvdaSpeechEngine::Instance().SpeakDirect("Список объектов сцены. Стрелки Вверх и Вниз: выбор объекта", true);
     } else if (nextZone == 2) {
         NavButtonEntry first{};
         std::string tabName;

@@ -56,22 +56,41 @@ public:
         size_t stolenLen = GetPrologueInstructionBoundary(src, 5);
         if (stolenLen < 5 || stolenLen > 16) return false;
 
-        // Layout in nearby executable arena:
-        // [0 .. stolenLen-1]: copied prologue instructions
-        // [stolenLen .. stolenLen+13]: 64-bit jump back to (targetFunc + stolenLen)
-        // [stolenLen+16 .. stolenLen+29]: 64-bit relay jump to detourFunc
+        // Layout in nearby executable arena (64 bytes per slot):
+        // [0 .. trampOffset+13]: copied/relocated prologue instructions + 64-bit jump back to (targetFunc + stolenLen)
+        // [40 .. 53]: 64-bit relay jump to detourFunc
         uint8_t* trampoline = arenaCursor;
-        uint8_t* relayStub = arenaCursor + 32;
+        uint8_t* relayStub = arenaCursor + 40;
 
         // Verify relative distance from targetFunc to relayStub fits in signed 32-bit int
         intptr_t relToRelay = reinterpret_cast<intptr_t>(relayStub) - static_cast<intptr_t>(targetFunc + 5);
         if (relToRelay < INT32_MIN || relToRelay > INT32_MAX) return false;
 
-        // 1. Copy prologue bytes to trampoline
-        std::memcpy(trampoline, src, stolenLen);
+        // 1. Copy prologue instructions to trampoline, relocating any E9 rel32 jump
+        size_t srcOffset = 0;
+        size_t trampOffset = 0;
+        while (srcOffset < stolenLen) {
+            size_t instLen = DecodeSinglePrologueInst(src + srcOffset);
+            if (instLen == 0) return false;
+            if (instLen == 5 && src[srcOffset] == 0xE9) {
+                int32_t origRel = *reinterpret_cast<const int32_t*>(src + srcOffset + 1);
+                uint64_t absDest = static_cast<uint64_t>(
+                    static_cast<intptr_t>(targetFunc + srcOffset + 5) + static_cast<intptr_t>(origRel));
+                uint8_t* jmpReloc = trampoline + trampOffset;
+                jmpReloc[0] = 0xFF;
+                jmpReloc[1] = 0x25;
+                *reinterpret_cast<uint32_t*>(jmpReloc + 2) = 0;
+                *reinterpret_cast<uint64_t*>(jmpReloc + 6) = absDest;
+                trampOffset += 14;
+            } else {
+                std::memcpy(trampoline + trampOffset, src + srcOffset, instLen);
+                trampOffset += instLen;
+            }
+            srcOffset += instLen;
+        }
 
         // 2. Write jump from trampoline back to targetFunc + stolenLen
-        uint8_t* jmpBack = trampoline + stolenLen;
+        uint8_t* jmpBack = trampoline + trampOffset;
         jmpBack[0] = 0xFF;
         jmpBack[1] = 0x25;
         *reinterpret_cast<uint32_t*>(jmpBack + 2) = 0;
@@ -106,6 +125,14 @@ public:
         return true;
     }
 
+    static bool SealExecutableArena(uint8_t* arenaBase, size_t size = 4096) {
+        if (!arenaBase) return false;
+        DWORD oldProtect = 0;
+        BOOL ok = VirtualProtect(reinterpret_cast<LPVOID>(arenaBase), size, PAGE_EXECUTE_READ, &oldProtect);
+        FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<LPCVOID>(arenaBase), size);
+        return ok != FALSE;
+    }
+
 private:
     static size_t DecodeSinglePrologueInst(const uint8_t* p) {
         size_t i = 0;
@@ -117,6 +144,10 @@ private:
         // PUSH r64 / POP r64 (0x50 - 0x5F)
         if (op >= 0x50 && op <= 0x5F) {
             return i;
+        }
+        // JMP rel32 (0xE9) without REX prefix (e.g. tail-call stub)
+        if (op == 0xE9 && i == 1) {
+            return 5;
         }
         // SUB/ADD/CMP r/m64, imm8 (0x83 /modrm imm8)
         if (op == 0x83) {
