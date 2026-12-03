@@ -475,8 +475,8 @@ def _analyze_mesh_object(context, obj, globe_mode):
                 return f"{header}: габариты {_fmt_num(ext.x)} × {_fmt_num(ext.y)} × {_fmt_num(ext.z)} м. {sp_note}"
             return f"{header}: пустая геометрия (0 вершин)" + (f". {font_note}" if font_note else "")
 
-        if obj.type in ('SURFACE', 'CURVE', 'FONT', 'META') and 0 < len(bm_base.verts) <= 25000:
-            bmesh.ops.remove_doubles(bm_base, verts=bm_base.verts, dist=1e-4)
+        if obj.type in ('MESH', 'SURFACE', 'CURVE', 'FONT', 'META') and 0 < len(bm_base.verts) <= 50000:
+            bmesh.ops.remove_doubles(bm_base, verts=bm_base.verts, dist=1e-5)
 
         mw = obj.matrix_world
         # Convert private BMesh copy to world space once for exact normals/areas/coords in RAM
@@ -557,6 +557,11 @@ def _analyze_mesh_object(context, obj, globe_mode):
                     f"толщина обода {_fmt_num(rim_w)} на {_fmt_num(ring_h)} м"
                 )
                 parts.append("замкнутый объём" if b_edges_cnt == 0 else f"открытых краёв: {b_edges_cnt}")
+                if user_parts_note:
+                    parts.append(user_parts_note)
+                mat_names_t = [ms.material.name for ms in getattr(obj, "material_slots", []) if ms and ms.material]
+                if mat_names_t:
+                    parts.append("Материалы: " + ", ".join(mat_names_t[:5]))
                 return ". ".join(parts)
             parts.append(f"имеет сквозное отверстие / ручку (петель: {max_genus})")
 
@@ -802,6 +807,9 @@ def _analyze_mesh_object(context, obj, globe_mode):
 
         if user_parts_note:
             parts.append(user_parts_note)
+        mat_names = [ms.material.name for ms in getattr(obj, "material_slots", []) if ms and ms.material]
+        if mat_names:
+            parts.append("Материалы: " + ", ".join(mat_names[:5]))
         if sp_note:
             parts.append(sp_note)
         return ". ".join(parts)

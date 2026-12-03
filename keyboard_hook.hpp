@@ -108,21 +108,37 @@ inline LRESULT CALLBACK BlenderKeyboardProc(int code, WPARAM wParam, LPARAM lPar
                             }
                             for (size_t i = 0; i < g_popupButtons.size(); ++i) {
                                 if (g_popupButtons[i].butType == BUT_TYPE_BUT) {
-                                    g_popupIdx = static_cast<int>(i);
-                                    g_lastFocusedButton = g_popupButtons[i];
-                                    g_hasLastFocusedButton.store(true);
-                                    foundConfirm = true;
-                                    break;
+                                    const std::string& bt = g_popupButtons[i].text;
+                                    if (bt.find("Cancel") != std::string::npos ||
+                                        bt.find("Отмена") != std::string::npos) {
+                                        continue;
+                                    }
+                                    if (bt == "OK" || bt == "ОК" || bt == "ДА" || bt == "Да" ||
+                                        bt.find("OK:") == 0 || bt.find("ОК:") == 0 ||
+                                        bt.find(": ДА") != std::string::npos || bt.find(": Да") != std::string::npos ||
+                                        bt.find("Confirm") != std::string::npos ||
+                                        bt.find("Подтвердить") != std::string::npos ||
+                                        bt.find("Применить") != std::string::npos) {
+                                        g_popupIdx = static_cast<int>(i);
+                                        g_lastFocusedButton = g_popupButtons[i];
+                                        g_hasLastFocusedButton.store(true);
+                                        foundConfirm = true;
+                                        break;
+                                    }
                                 }
                             }
                         }
-                        if (editFieldCount <= 1 && foundConfirm) {
-                            HWND hwnd = nullptr;
-                            if (FindMainThreadBlenderHwnd(hwnd) && hwnd != nullptr) {
-                                SetTimer(hwnd, 0x4E56, 45, nullptr);
+                        if (foundConfirm) {
+                            if (editFieldCount <= 1) {
+                                HWND hwnd = nullptr;
+                                if (FindMainThreadBlenderHwnd(hwnd) && hwnd != nullptr) {
+                                    SetTimer(hwnd, 0x4E56, 45, nullptr);
+                                }
+                            } else {
+                                NvdaSpeechEngine::Instance().SpeakDirect("Ввод принят. Нажмите Enter для сохранения", true);
                             }
                         } else {
-                            NvdaSpeechEngine::Instance().SpeakDirect("Ввод принят. Нажмите Enter для сохранения", true);
+                            NvdaSpeechEngine::Instance().SpeakDirect("Значение применено", true);
                         }
                         return CallNextHookEx(g_keyboardHook, code, wParam, lParam);
                     } else {
@@ -152,7 +168,7 @@ inline LRESULT CALLBACK BlenderKeyboardProc(int code, WPARAM wParam, LPARAM lPar
                     if (wParam == VK_RETURN) {
                         g_transformActive.store(false);
                     } else if (!altDown && (wParam == 'G' || wParam == 'R' || wParam == 'S' ||
-                                            wParam == 'E' || wParam == 'I' || wParam == 'B' || wParam == 'K')) {
+                                            wParam == 'I' || wParam == 'B' || wParam == 'K')) {
                         g_transformActive.store(true);
                     }
                 }

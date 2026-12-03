@@ -1,7 +1,12 @@
 # BlenderNVDA — Native Accessibility Bridge for Blender 5.2 + NVDA
 
+[![Build, Test & Release](https://github.com/uac0/BlenderNVDA/actions/workflows/ci.yml/badge.svg)](https://github.com/uac0/BlenderNVDA/actions/workflows/ci.yml)
+
 [English](#english) | [Русский](#русский)
 
+> **Скачать готовую сборку в 1 клик (всегда самая свежая версия) / Direct Latest Download (Windows x64):**
+> - **[Скачать `BlenderNVDA-win64.zip` (автообновляемая ссылка)](https://github.com/uac0/BlenderNVDA/releases/latest/download/BlenderNVDA-win64.zip)**
+>
 > Full step-by-step manuals / Подробнейшие руководства:
 > - **[Подробная инструкция на русском (`docs/GUIDE_RU.md`)](docs/GUIDE_RU.md)**
 > - **[Complete English Guide (`docs/GUIDE_EN.md`)](docs/GUIDE_EN.md)**
@@ -27,11 +32,11 @@
 - **Blender:** `5.2.x LTS` (установленный вместе со штатным `blender.pdb` рядом с `blender.exe`)
 - **Скринридер:** [NVDA](https://www.nvaccess.org/) + библиотека `nvdaControllerClient64.dll` из официального NVDA Controller Client SDK
 
-### Быстрая установка (из ветки `compiled`)
+### Быстрая установка (готовый архив)
 
-Если не хотите компилировать проект вручную, в репозитории есть отдельная ветка **[`compiled`](https://github.com/uac0/BlenderNVDA/tree/compiled)** с готовыми бинарными файлами:
-1. Переключитесь на ветку **`compiled`** (или скачайте её ZIP-архив на GitHub).
-2. Распакуйте папку и убедитесь, что рядом лежат:
+Готовая проверенная автотестами сборка всегда доступна по одной постоянной ссылке (а также в ветке **[`compiled`](https://github.com/uac0/BlenderNVDA/tree/compiled)**):
+1. Скачайте **[`BlenderNVDA-win64.zip`](https://github.com/uac0/BlenderNVDA/releases/latest/download/BlenderNVDA-win64.zip)**.
+2. Распакуйте архив в любую папку и убедитесь, что рядом лежат:
    - `BlenderNVDAInstaller.exe`
    - `blender_nvda_accessibility.dll`
    - `nvdaControllerClient64.dll`
@@ -69,17 +74,17 @@ g++ -O2 -s -std=c++17 -municode -Wall -Wextra -static -static-libgcc -static-lib
 | **`[` / `-` и `]` / `=`** | Уменьшить / увеличить шаг перемещения в 3D-сцене |
 | **`Shift+N`** *(и `Shift+[` / `Shift+]` / `Shift+-` / `Shift+=`)* | Окно произвольного шага во всех режимах: любые единицы СИ (`пм`/`нм`/`мкм`/`мм`/`см`/`дм`/`м`/`км`) или угол поворота (`5 град`, `45°`) |
 | **`Alt + Стрелки`** | Поворот взгляда, детали в руках, камеры или света (`Alt+Shift+Стрелки` — масштаб детали / угол камеры / мощность света) |
-| **`E` / `Shift+E`** | В Object Mode: `E` — захватить или поставить деталь (с проверкой стыковки). В Edit Mode: `E` — захватить выделенное для сдвига по шагу, `Shift+E` — выдавить новую геометрию и сразу потянуть стрелками |
-| **`1` / `2` / `3` / `Alt+A` / `Пробел`** | В Edit Mode (`Tab`): `1`/`2`/`3` — вершины, рёбра или грани (с озвучкой), `Alt+A` — снять выделение со всего, Стрелки — обход, `Пробел` — выделить/снять элемент. В Sculpt Mode: Стрелки ведут стилус по поверхности, `Пробел` — мазок кистью |
-| **`C`** | Озвучить координаты 3D-курсора, направление взгляда, шаг, габариты и границы активного объекта |
-| **`F` / `Shift+F`** | Осмотреться (что впереди и вокруг) / открыть меню быстрого прыжка к объекту |
+| **`E` / `Shift+E`** | В Object Mode: `E` — захватить или поставить деталь. В Edit Mode: `E` — захватить элемент под курсором (или выделение) для сдвига по шагу, `Shift+E` — выдавить новую грань/ребро/вершину. В Sculpt Mode: `E` — прижать/поднять родную кисть для непрерывного мазка, `Shift+E` — наращивание ↔ вдавливание |
+| **`1` / `2` / `3` / `A` / `Alt+A` / `Пробел`** | В Edit Mode (`Tab`): `1`/`2`/`3` — вершины, рёбра или грани, `A`/`Alt+A` — выделить всё / снять всё, `Пробел` — отметить элемент. В Sculpt Mode: `Пробел` — точечный мазок, `Shift+Пробел` — меню всех 64 родных кистей Blender, симметрии, Dyntopo и Voxel Remesh |
+| **`C`** | Озвучить координаты 3D-курсора, направление взгляда, шаг, габариты, границы и материалы активного объекта |
+| **`F` / `Alt+F` / `Shift+F`** | Веер лучей по курсу (выпуклость/вогнутость/проходы) и радар / круговой 360°-лидар / меню быстрого прыжка к объекту |
 | **`V` / `Shift+V`** | RAM-скан формы объекта (профиль, полости, рельеф, выступы/впадины, опоры, метки) / точные границы, топология и модификаторы |
 | **`L` / `Alt+L`** | Задать метку объекту или части (`Vertex Group`) / озвучить все метки без открытия диалога |
 | **`N`** | Окно точного ввода границ «От и До» (`X/Y/Z`), шага перемещения (принимает и строку СИ) и угла поворота |
 | **`Ctrl+Tab` / `Z`** | Родные круговые меню Blender (выбор любого режима, отображение сцены) — навигация Стрелками + `Enter` без мыши |
 | **`J` / `Shift+J`** | Сводка попадания в кадр камеры и освещения/теней для выбранного объекта / всей сцены |
 | **`F10` / `Shift+F10`** | Сделать снимок камерой (`Shift+F10` — сначала выровнять камеру по текущему взгляду) |
-| **`Shift+P` / `P`** | Меню рабочих пространств (Workspaces) и вкладок Свойств |
+| **`Shift+P` / `P`** | Единое меню переключения редакторов (`3D`, `Видеоредактор VSE`, `Узлы Shading / Geometry / Compositing`, `Анимация Dope Sheet / Graph / NLA`), вкладок Свойств и разделов |
 | **`Shift+A` / `F3`** | Штатное меню добавления объектов / глобальный поиск Blender с озвучкой |
 | **`Tab` / `Delete` / `,` `.`** | Режим объекта ↔ редактирования / удалить активный объект / шаг по кадрам анимации (`+Shift` по 10 кадров) |
 | **`F1` / `F5`** | Озвучить подробную родную подсказку Blender для текущей кнопки |
@@ -96,7 +101,8 @@ g++ -O2 -s -std=c++17 -municode -Wall -Wextra -static -static-libgcc -static-lib
   - `v0.2-backup2` — добавлены RAM-сканер форм, отчёт камеры/света и предсобранный кэш символов;
   - `v0.3-backup3` — модульная архитектура C++ и пакет `nvda_modules/`, анализ рельефа/ярусов и пользовательские метки;
   - `v0.4-direct-ui` — прямая «магистраль» UI без курсора мыши (`button_execute` / `button_activate_event` / `Hook_s_wndProc`), исправление вкладок Свойств, отказ от `900 мс` таймаута меню и ускорение старта;
-  - `v0.5-backup4` — поддержка родных круговых меню (`Ctrl+Tab`, `Z`), ручной ввод произвольного шага в единицах СИ (от `пм`/`нм` до `км`) и градусах поворота во всех режимах (`Shift+N`), озвучка переключений `1 / 2 / 3` и пошаговое редактирование (`Alt+A`, `Пробел`, `E`, `Shift+E`) в Edit Mode, режим скульптинга, исправление вылета при подтверждении диалогов («ДА») и дочерних элементов свёрнутых панелей.
+  - `v0.5-backup4` — поддержка родных круговых меню (`Ctrl+Tab`, `Z`), ручной ввод произвольного шага в единицах СИ (от `пм`/`нм` до `км`) и градусах поворота во всех режимах (`Shift+N`), озвучка переключений `1 / 2 / 3` и пошаговое редактирование (`Alt+A`, `Пробел`, `E`, `Shift+E`) в Edit Mode, режим скульптинга, исправление вылета при подтверждении диалогов («ДА») и дочерних элементов свёрнутых панелей;
+  - `v0.6-backup5` — полноценный родной скульптинг (непрерывные мазки по `E`, все 64 кисти Blender 5.2 по `Shift+Пробел`, защита от кистей Multires, Voxel Remesh), веер лучей (`F`) и круговой 360°-лидар (`Alt+F`), исправления `Edit Mode` и очереди речи C++, озвучка проводника файлов (`SPACE_FILE`), а также навигация и озвучка в Видеоредакторе (`VSE`), Редакторе узлов (`Shading / Geometry / Compositing`) и Редакторах анимации (`Dope Sheet / Graph / NLA`), плюс автотесты и автосборка релиза в GitHub Actions.
 
 ---
 
@@ -119,10 +125,10 @@ g++ -O2 -s -std=c++17 -municode -Wall -Wextra -static -static-libgcc -static-lib
 - **Blender:** `5.2.x LTS` (with the matching `blender.pdb` next to `blender.exe`)
 - **Screen Reader:** [NVDA](https://www.nvaccess.org/) + `nvdaControllerClient64.dll` from the official NVDA Controller Client SDK
 
-### Quick Install (from the `compiled` branch)
+### Quick Install (Prebuilt Release ZIP)
 
-Prebuilt Windows x64 binaries are available on the dedicated **[`compiled`](https://github.com/uac0/BlenderNVDA/tree/compiled)** branch:
-1. Switch to the **`compiled`** branch (or download it as a ZIP archive from GitHub).
+Tested Windows x64 binaries are always available at one permanent link (as well as on the **[`compiled`](https://github.com/uac0/BlenderNVDA/tree/compiled)** branch):
+1. Download **[`BlenderNVDA-win64.zip`](https://github.com/uac0/BlenderNVDA/releases/latest/download/BlenderNVDA-win64.zip)**.
 2. Extract the archive so all files remain in the same folder:
    - `BlenderNVDAInstaller.exe`
    - `blender_nvda_accessibility.dll`
@@ -161,17 +167,17 @@ Place `nvdaControllerClient64.dll` (from the NVDA Controller Client SDK) next to
 | **`[` / `-` and `]` / `=`** | Decrease / increase 3D movement step preset |
 | **`Shift+N`** *(or `Shift+[` / `Shift+]` / `Shift+-` / `Shift+=`)* | Custom step input dialog across all Blender modes: accepts any SI length (`pm`/`nm`/`um`/`mm`/`cm`/`sm`/`dm`/`m`/`km`) or rotation angle (`5 град`, `45°`) |
 | **`Alt + Arrows`** | Turn view gaze or rotate grabbed object / camera / light (`Alt+Shift+Arrows` scales object or adjusts camera FOV / light energy) |
-| **`E` / `Shift+E`** | In Object Mode: `E` grabs or places object with contact checks. In Edit Mode: `E` grabs selected geometry for exact SI stepping; `Shift+E` extrudes new geometry and grabs it immediately |
-| **`1` / `2` / `3` / `Alt+A` / `Space`** | In Edit Mode (`Tab`): `1`/`2`/`3` switches Vertices/Edges/Faces (announced via NVDA), `Alt+A` deselects all, Arrows walk elements, `Space` toggles element selection. In Sculpt Mode: Arrows glide stylus along the mesh surface, `Space` applies a native brush stroke |
-| **`C`** | Announce 3D cursor coordinates, gaze angles, step size, and active object extents/dimensions |
-| **`F` / `Shift+F`** | Radar scan (what is ahead and nearby) / open Jump-to-Object menu |
+| **`E` / `Shift+E`** | In Object Mode: `E` grabs or places object. In Edit Mode: `E` grabs the element at cursor (or explicit selection); `Shift+E` extrudes new geometry. In Sculpt Mode: `E` presses/lifts active native brush for continuous strokes; `Shift+E` toggles add ↔ subtract |
+| **`1` / `2` / `3` / `A` / `Alt+A` / `Space`** | In Edit Mode (`Tab`): `1`/`2`/`3` switches Vertices/Edges/Faces, `A`/`Alt+A` selects/deselects all, `Space` toggles element selection. In Sculpt Mode: `Space` applies a dab, `Shift+Space` opens all 64 native Blender Sculpt brushes, symmetry, Dyntopo, and Voxel Remesh |
+| **`C`** | Announce 3D cursor coordinates, gaze angles, step size, extents/dimensions, and assigned materials |
+| **`F` / `Alt+F` / `Shift+F`** | Multi-ray gaze fan (convexity/concavity/corridors) & radar / 360° horizontal LiDAR sweep / Jump-to-Object menu |
 | **`V` / `Shift+V`** | In-RAM 3D shape scan (profile, hollowness, relief, protrusions/cavities, support tiers, part labels) / exact extents, topology & modifiers |
 | **`L` / `Alt+L`** | Assign a custom label to an object or `Vertex Group` part / read labels without opening the dialog |
 | **`N`** | Exact "From / To" bounds (`X/Y/Z`), movement step (also accepts SI unit strings), and rotation step dialog |
 | **`Ctrl+Tab` / `Z`** | Native Blender Pie Menus (Mode switcher, Shading switcher) navigated with Arrows + `Enter` without mouse movement |
 | **`J` / `Shift+J`** | Camera framing & lighting/shadow summary for the target object / entire scene |
 | **`F10` / `Shift+F10`** | Render camera frame (`Shift+F10` aligns camera to current gaze first) |
-| **`Shift+P` / `P`** | Workspaces & Properties tabs menu |
+| **`Shift+P` / `P`** | Unified switcher for Blender Editors (`3D`, `Video Sequencer VSE`, `Shader / Geometry / Compositing Nodes`, `Dope Sheet / Graph / NLA`), Properties tabs, and Workspaces |
 | **`Shift+A` / `F3`** | Native Blender Add menu / Global Search with live NVDA readout |
 | **`Tab` / `Delete` / `,` `.`** | Toggle Object ↔ Edit Mode / delete active object / step animation frames (`+Shift` for ±10 frames) |
 | **`F1` / `F5`** | Speak Blender's native tooltip for the focused control |
@@ -188,7 +194,8 @@ Place `nvdaControllerClient64.dll` (from the NVDA Controller Client SDK) next to
   - `v0.2-backup2` — in-RAM shape scanner, camera/lighting reports, prebuilt symbol cache;
   - `v0.3-backup3` — modular C++ headers & `nvda_modules/` Python architecture, relief/tier/part-label scanning;
   - `v0.4-direct-ui` — mouse-free direct UI execution highway (`button_execute` / `button_activate_event` / `Hook_s_wndProc`), fixed Properties tabs & live popup detection, startup optimization;
-  - `v0.5-backup4` — native Pie Menu support (`Ctrl+Tab`, `Z`), custom SI length (`pm`/`nm` to `km`) and rotation degree step input across all modes (`Shift+N`), Edit Mode `1 / 2 / 3` announcements and step-by-step vertex/edge/face workflow (`Alt+A`, `Space`, `E`, `Shift+E`), Sculpt Mode stylus/dab support, fixed dialog "OK" confirmation crash and offscreen/panel child controls.
+  - `v0.5-backup4` — native Pie Menu support (`Ctrl+Tab`, `Z`), custom SI length (`pm`/`nm` to `km`) and rotation degree step input across all modes (`Shift+N`), Edit Mode `1 / 2 / 3` announcements and step-by-step vertex/edge/face workflow (`Alt+A`, `Space`, `E`, `Shift+E`), Sculpt Mode stylus/dab support, fixed dialog "OK" confirmation crash and offscreen/panel child controls;
+  - `v0.6-backup5` — full native Sculpt Mode (continuous `E` brush strokes, all 64 native Blender 5.2 brushes via `Shift+Space`, Multires guard, Voxel Remesh), multi-ray gaze fan (`F`) & 360° LiDAR (`Alt+F`), Edit Mode & C++ speech queue fixes, live File Browser (`SPACE_FILE`) readout, Video Sequencer (`VSE`), Node Editor (`Shader / Geometry / Compositing`), and Animation Editors (`Dope Sheet / Graph / NLA`), plus automated CI testing & release packaging via GitHub Actions.
 
 ---
 

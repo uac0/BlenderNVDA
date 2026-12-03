@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include <string>
+#include <deque>
 #include <unordered_map>
 #include <mutex>
 #include <atomic>
@@ -218,13 +219,21 @@ private:
         return 0;
     }
 
+    struct SpeechJob {
+        std::wstring text;
+        bool interrupt = false;
+        bool cancelOnly = false;
+    };
+
     void EnqueueSpeech(const std::wstring& wide, bool interrupt) {
         {
             std::lock_guard<std::mutex> ql(m_queueMutex);
-            m_pendingText = wide;
-            m_pendingInterrupt = interrupt;
-            m_pendingCancelOnly = false;
-            m_hasJob = true;
+            if (interrupt) {
+                m_jobs.clear();
+                m_jobs.push_back(SpeechJob{wide, true, false});
+            } else if (m_jobs.size() < 12) {
+                m_jobs.push_back(SpeechJob{wide, false, false});
+            }
         }
         if (m_wakeEvent) SetEvent(m_wakeEvent);
     }
@@ -232,10 +241,8 @@ private:
     void EnqueueCancel() {
         {
             std::lock_guard<std::mutex> ql(m_queueMutex);
-            m_pendingText.clear();
-            m_pendingInterrupt = true;
-            m_pendingCancelOnly = true;
-            m_hasJob = true;
+            m_jobs.clear();
+            m_jobs.push_back(SpeechJob{std::wstring(), true, true});
         }
         if (m_wakeEvent) SetEvent(m_wakeEvent);
     }
@@ -249,18 +256,13 @@ private:
             cancelFn = m_cancelSpeech;
         }
         for (;;) {
-            std::wstring text;
-            bool doInterrupt = false;
-            bool cancelOnly = false;
+            SpeechJob job{};
             bool gotJob = false;
             {
                 std::lock_guard<std::mutex> ql(m_queueMutex);
-                if (m_hasJob) {
-                    text = std::move(m_pendingText);
-                    doInterrupt = m_pendingInterrupt;
-                    cancelOnly = m_pendingCancelOnly;
-                    m_pendingText.clear();
-                    m_hasJob = false;
+                if (!m_jobs.empty()) {
+                    job = std::move(m_jobs.front());
+                    m_jobs.pop_front();
                     gotJob = true;
                 }
             }
@@ -269,11 +271,11 @@ private:
                 else Sleep(10);
                 continue;
             }
-            if (cancelOnly) {
+            if (job.cancelOnly) {
                 if (cancelFn) cancelFn();
             } else {
-                if (doInterrupt && cancelFn) cancelFn();
-                if (!text.empty() && speakFn) speakFn(text.c_str());
+                if (job.interrupt && cancelFn) cancelFn();
+                if (!job.text.empty() && speakFn) speakFn(job.text.c_str());
             }
         }
     }
@@ -352,9 +354,6 @@ private:
 
     std::mutex m_queueMutex;
     HANDLE m_wakeEvent = nullptr;
-    std::wstring m_pendingText;
-    bool m_pendingInterrupt = false;
-    bool m_pendingCancelOnly = false;
-    bool m_hasJob = false;
+    std::deque<SpeechJob> m_jobs;
     bool m_workerStarted = false;
 };

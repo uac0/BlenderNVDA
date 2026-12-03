@@ -1,0 +1,141 @@
+name: Build, Test & Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-test-release:
+    name: Windows x64 Build & Blender 5.2 Tests
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build C++ DLL and Installer (MinGW-w64 g++)
+        shell: pwsh
+        run: |
+          if (Test-Path "C:\msys64\mingw64\bin\g++.exe") {
+            $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
+          }
+          g++ --version
+          Copy-Item "third_party\nvdaControllerClient64.dll" "nvdaControllerClient64.dll" -Force
+
+          g++ -O2 -s -shared -std=c++17 -Wall -Wextra -Wno-cast-function-type -Werror `
+              -static -static-libgcc -static-libstdc++ `
+              blender_nvda_accessibility.cpp -o blender_nvda_accessibility.dll -luser32 -lkernel32
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          g++ -O2 -s -std=c++17 -municode -Wall -Wextra -Wno-cast-function-type -Werror `
+              -static -static-libgcc -static-libstdc++ `
+              BlenderNVDAInstaller.cpp -o BlenderNVDAInstaller.exe -lshell32 -luser32 -lkernel32
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Get-Item "blender_nvda_accessibility.dll", "BlenderNVDAInstaller.exe" | Select-Object Name, Length
+
+      - name: Cache Blender 5.2.3 LTS Portable
+        id: blender-cache
+        uses: actions/cache@v4
+        with:
+          path: C:\blender-5.2.3
+          key: blender-win64-5.2.3-v1
+
+      - name: Download & Extract Blender 5.2.3 LTS
+        if: steps.blender-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $urls = @(
+            "https://download.blender.org/release/Blender5.2/blender-5.2.3-windows-x64.zip",
+            "https://mirrors.dotsrc.org/blender/release/Blender5.2/blender-5.2.3-windows-x64.zip"
+          )
+          $downloaded = $false
+          foreach ($u in $urls) {
+            Write-Host "Downloading Blender 5.2.3 LTS from $u ..."
+            curl.exe -fL --retry 3 --retry-delay 2 -o "C:\blender-5.2.3.zip" $u
+            if ($LASTEXITCODE -eq 0 -and (Test-Path "C:\blender-5.2.3.zip")) {
+              $downloaded = $true
+              break
+            }
+          }
+          if (-not $downloaded) {
+            Write-Error "Failed to download Blender 5.2.3 LTS archive"
+            exit 1
+          }
+          New-Item -ItemType Directory -Force -Path "C:\blender-5.2.3" | Out-Null
+          7z x "C:\blender-5.2.3.zip" -o"C:\blender-5.2.3" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item "C:\blender-5.2.3.zip" -Force -ErrorAction SilentlyContinue
+
+      - name: Syntax Check & Run Automated Blender 5.2 Test Suite
+        shell: pwsh
+        run: |
+          $blenderDir = "C:\blender-5.2.3\blender-5.2.3-windows-x64"
+          $blenderExe = Join-Path $blenderDir "blender.exe"
+          if (-not (Test-Path $blenderExe)) {
+            Write-Error "blender.exe not found at $blenderExe"
+            exit 1
+          }
+          $env:PYTHONUNBUFFERED = "1"
+          & $blenderExe --background --factory-startup --python-exit-code 1 --python "tests\test_blender_nvda.py"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Assemble Release Package (BlenderNVDA-win64.zip)
+        shell: pwsh
+        run: |
+          $pkg = "dist\package"
+          New-Item -ItemType Directory -Force -Path "$pkg\nvda_modules", "$pkg\docs" | Out-Null
+
+          Copy-Item "BlenderNVDAInstaller.exe" "$pkg\" -Force
+          Copy-Item "blender_nvda_accessibility.dll" "$pkg\" -Force
+          Copy-Item "nvdaControllerClient64.dll" "$pkg\" -Force
+          Copy-Item "blender_nvda_autoload.py" "$pkg\" -Force
+          Copy-Item "README.md" "$pkg\" -Force
+          Copy-Item "LICENSE" "$pkg\" -Force
+          Copy-Item "nvda_modules\*.py" "$pkg\nvda_modules\" -Force
+          Copy-Item "docs\*.md" "$pkg\docs\" -Force
+
+          Compress-Archive -Path "$pkg\*" -DestinationPath "dist\BlenderNVDA-win64.zip" -Force
+          Get-Item "dist\BlenderNVDA-win64.zip" | Select-Object Name, Length
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BlenderNVDA-win64
+          path: dist/BlenderNVDA-win64.zip
+
+      - name: Publish / Update Latest GitHub Release
+        if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $zipPath = "dist\BlenderNVDA-win64.zip"
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $tag = $env:GITHUB_REF_NAME
+            gh release view $tag *> $null
+            if ($LASTEXITCODE -eq 0) {
+              gh release upload $tag $zipPath --clobber
+              gh release edit $tag --latest
+            } else {
+              gh release create $tag $zipPath --title "BlenderNVDA $tag (Windows x64)" --generate-notes --latest
+            }
+          } else {
+            $latestTag = (gh release view --json tagName -q .tagName 2>$null)
+            if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($latestTag)) {
+              Write-Host "Updating BlenderNVDA-win64.zip on latest release: $latestTag"
+              gh release upload $latestTag.Trim() $zipPath --clobber
+            } else {
+              gh release create "v0.6-backup5" $zipPath --title "BlenderNVDA v0.6 (Windows x64)" --generate-notes --latest
+            }
+          }

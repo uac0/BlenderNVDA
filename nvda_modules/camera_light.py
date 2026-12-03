@@ -588,7 +588,7 @@ class ACCESS_OT_camera_light_summary(bpy.types.Operator):
     detailed: bpy.props.BoolProperty(default=False)
 
     def execute(self, context):
-        if _is_popup_open() or _get_zone() != 0 or not _is_view3d_context(context):
+        if _is_popup_open() or _get_zone() != 0 or not context or not context.scene:
             return {'PASS_THROUGH'}
         if self.detailed:
             cam_msg = _camera_cone_report(context, True)
@@ -616,7 +616,7 @@ class ACCESS_OT_render_frame(bpy.types.Operator):
     align_to_view: bpy.props.BoolProperty(default=False)
 
     def execute(self, context):
-        if _is_popup_open() or _get_zone() != 0 or not _is_view3d_context(context):
+        if _is_popup_open() or _get_zone() != 0 or not context or not context.scene:
             return {'PASS_THROUGH'}
         cam = _select_camera(context)
         if cam is None:

@@ -26,6 +26,9 @@ if os.path.exists(_dll_path):
     _bridge.IsBlenderPopupOpen.restype = ctypes.c_int
     _bridge.IsBlenderTextEditing.restype = ctypes.c_int
     _bridge.CenterMouseInView3D.restype = None
+    if hasattr(_bridge, "SetCanvasCenterPos"):
+        _bridge.SetCanvasCenterPos.argtypes = [ctypes.c_int, ctypes.c_int]
+        _bridge.SetCanvasCenterPos.restype = None
     _bridge.GetZoneButtonCount.argtypes = [ctypes.c_int]
     _bridge.GetZoneButtonCount.restype = ctypes.c_int
     _bridge.ActivateZoneButtonBySubstring.argtypes = [ctypes.c_int, ctypes.c_char_p]
@@ -76,6 +79,19 @@ _state = {
     "edit_elem_idx": 0,
     "edit_grab_active": False,
     "edit_grab_start": None,
+    "edit_explicit_sel": False,
+    "edit_auto_grabbed": False,
+    "sculpt_brush_down": False,
+    "sculpt_invert": False,
+    "sculpt_last_pt": None,
+    "suppress_mode_watch_once": False,
+    "vse_grab_active": False,
+    "node_sock_idx": 0,
+    "node_picked_wire": None,
+    "anim_fc_idx": 0,
+    "anim_kp_idx": 0,
+    "anim_nla_idx": 0,
+    "anim_grab_active": False,
 }
 
 _TYPE_NAMES_RU = {
@@ -184,6 +200,11 @@ def _parse_angle_step(raw_text):
     return val
 
 def _world_bbox(obj):
+    if obj is not None and getattr(obj, "mode", None) == 'EDIT':
+        try:
+            obj.update_from_editmode()
+        except Exception:
+            pass
     if obj is None or not hasattr(obj, "bound_box") or not obj.bound_box:
         loc = obj.location if obj else mathutils.Vector((0.0, 0.0, 0.0))
         return (loc.copy(), loc.copy())

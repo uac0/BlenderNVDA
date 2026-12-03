@@ -146,7 +146,8 @@ inline void QueryNativeButtonInfo(
             outSpokenText += " (выбран)";
         }
     } else if (!primaryLabel.empty() && !drawStr.empty()) {
-        if (drawStr.find(primaryLabel) == 0 || primaryLabel.find(drawStr) == 0) {
+        if (drawStr.find(primaryLabel) == 0 || primaryLabel.find(drawStr) == 0 ||
+            (butType == BUT_TYPE_BUT && (primaryLabel == "OK" || primaryLabel == "Cancel"))) {
             outSpokenText = drawStr;
             if (!enumName.empty() && outSpokenText.find(enumName) == std::string::npos) {
                 outSpokenText += ": " + enumName;
@@ -170,6 +171,13 @@ inline void QueryNativeButtonInfo(
         bool isChecked = ((butFlag & (BLENDER_UI_SELECT | BLENDER_UI_SELECT_DRAW)) != 0);
         if (!outSpokenText.empty()) {
             outSpokenText += isChecked ? " (включено)" : " (выключено)";
+        }
+    } else if (butType == BUT_TYPE_COLOR) {
+        if (!outSpokenText.empty()) {
+            outSpokenText += " (цвет, Enter — настроить)";
+        }
+        else {
+            outSpokenText = "Цвет (Enter — настроить)";
         }
     }
 
