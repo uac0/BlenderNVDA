@@ -285,8 +285,14 @@ void Hook_file_draw_list(const void* C, void* region) {
     if (GetActiveBlenderHwnd(fg)) {
         g_modalSpaceHwnd.store(fg);
     }
-    g_lastModalSpaceDrawTick.store(GetTickCount64());
-    g_lastModalSpaceType.store(static_cast<uint8_t>(SPACE_FILE));
+    ULONGLONG prevTick = g_lastModalSpaceDrawTick.exchange(GetTickCount64());
+    uint8_t prevType = g_lastModalSpaceType.exchange(static_cast<uint8_t>(SPACE_FILE));
+    if (region != nullptr && (prevType != static_cast<uint8_t>(SPACE_FILE) || (GetTickCount64() - prevTick) > 950ULL)) {
+        const auto* winrct = reinterpret_cast<const BlenderRcti*>(reinterpret_cast<const uint8_t*>(region) + 0xA8);
+        if ((winrct->xmax - winrct->xmin) > 80 && (winrct->ymax - winrct->ymin) > 80) {
+            MoveCursorToWindowPos((winrct->xmin + winrct->xmax) / 2, (winrct->ymin + winrct->ymax) / 2);
+        }
+    }
     if (g_orig_file_draw_list) {
         g_orig_file_draw_list(C, region);
     }
@@ -509,6 +515,15 @@ void Hook_draw_button(const void* C, void* region, void* style, void* but, const
                                    spacetype == SPACE_SEQ || spacetype == SPACE_TEXT || spacetype == SPACE_ACTION ||
                                    spacetype == SPACE_NLA || spacetype == SPACE_CONSOLE || spacetype == SPACE_INFO ||
                                    spacetype == SPACE_CLIP || spacetype == SPACE_SPREADSHEET) {
+                            if (regionType == RGN_TYPE_WINDOW &&
+                                (winrct->xmax - winrct->xmin) > 100 &&
+                                (winrct->ymax - winrct->ymin) > 100 &&
+                                (spacetype == SPACE_SEQ || spacetype == SPACE_NODE || spacetype == SPACE_IMAGE ||
+                                 spacetype == SPACE_ACTION || spacetype == SPACE_GRAPH || spacetype == SPACE_NLA))
+                            {
+                                g_view3dCenterX.store((winrct->xmin + winrct->xmax) / 2);
+                                g_view3dCenterY.store((winrct->ymin + winrct->ymax) / 2);
+                            }
                             if (regionType == RGN_TYPE_UI) {
                                 g_lastActiveSidebarRegion.store(reinterpret_cast<uintptr_t>(region));
                             }
@@ -742,6 +757,14 @@ extern "C" __declspec(dllexport) int IsBlenderTextEditing() {
 
 extern "C" __declspec(dllexport) void CenterMouseInView3D() {
     MoveCursorToWindowPos(g_view3dCenterX.load(), g_view3dCenterY.load());
+}
+
+extern "C" __declspec(dllexport) void SetCanvasCenterPos(int winX, int winY) {
+    if (winX > 0 && winY > 0) {
+        g_view3dCenterX.store(winX);
+        g_view3dCenterY.store(winY);
+        MoveCursorToWindowPos(winX, winY);
+    }
 }
 
 extern "C" __declspec(dllexport) int GetZoneButtonCount(int zoneKind) {

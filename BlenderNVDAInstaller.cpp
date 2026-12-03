@@ -140,7 +140,9 @@ static const wchar_t* kPythonModules[] = {
     L"__init__.py",
     L"bridge.py",
     L"camera_light.py",
+    L"editors_2d.py",
     L"nav_3d.py",
+    L"sculpt_tools.py",
     L"shape_scanner.py",
     L"workspaces_ui.py",
 };

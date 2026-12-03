@@ -77,8 +77,8 @@ Use **`F6`** (next) and **`Shift+F6`** (previous) to move between Blender's 4 lo
   - Opened via Blender's native shortcuts, exposing all built-in Blender modes (`Object Mode`, `Edit Mode`, `Sculpt Mode`, `Vertex Paint`, `Weight Paint`, `Texture Paint`, `Pose Mode`, etc.). Step through items with `Up` / `Down` arrows and confirm with `Enter` without moving the mouse.
 - **Dialog Popups (`N` "From/To" bounds, `Shift+N` custom step, `L` custom label, `F9` Adjust Last Operation):**
   - `Up` / `Down` or `Tab` / `Shift+Tab` navigates fields and buttons; `Enter` / `Space` activates or submits. Single-field dialogs (`L` label, `Shift+N` custom step) commit the typed text and automatically confirm `OK` when pressing `Enter`.
-- **File Browser (`Ctrl+S`, `Ctrl+O` — `SPACE_FILE`):**
-  - Arrows, `PageUp`/`PageDown`, `Home`/`End`, `Enter`, and `Backspace` go straight to Blender's native file list; `Tab` / `Shift+Tab` navigates surrounding controls.
+- **File Browser (`Ctrl+S`, `Ctrl+O`, `File -> Import` — `SPACE_FILE`):**
+  - Arrows, `PageUp`/`PageDown`, `Home`/`End`, `Enter`, and `Backspace` go straight to Blender's native file list with live speech readout of the active folder, selected filename, and file size; `Tab` / `Shift+Tab` navigates surrounding controls.
 - **Preferences (`SPACE_USERPREF`):**
   - Automatically enters Zone 2 navigation (`Left`/`Right` switches categories, `Up`/`Down` walks settings, `Enter`/`Space` activates).
 - **Tooltips (`F1` / `F5`):**
@@ -101,7 +101,8 @@ Use **`F6`** (next) and **`Shift+F6`** (previous) to move between Blender's 4 lo
 ### Inspection, Grabbing & Exact Placement
 - **`C`** — announce 3D cursor coordinates (`X, Y, Z`), gaze yaw/pitch, step size, and active/grabbed object bounds & dimensions.
 - **`E`** — grab the nearest/active object into hand; pressing `E` again places it down with world bounds and contact/overlap feedback.
-- **`F`** — radar scan announcing objects ahead and around you with distances and directions.
+- **`F`** — multi-ray gaze fan & radar scan: casts a horizontal and vertical fan of native `ray_cast` rays (detecting flat walls, convex protrusions, concave recesses, and passable corridors/gaps) plus nearby scene objects.
+- **`Alt+F`** — 360° horizontal LiDAR sweep: casts 360 rays at `1°` resolution around the 3D cursor, reporting enclosure percentage, obstacle sectors with minimum distances, and open passage directions.
 - **`Shift+F`** — open a menu listing all scene objects to jump straight to any object.
 - **`Alt + Arrows`** — rotate your gaze direction, or rotate the grabbed object / active camera / light with updated facing direction readout.
 - **`Alt + Shift + Arrows`** — scale a grabbed object; if a camera is targeted, adjust field of view (focal length); if a light is targeted, adjust power/energy.
@@ -117,15 +118,20 @@ Use **`F6`** (next) and **`Shift+F6`** (previous) to move between Blender's 4 lo
 
 ### Edit Mode (`Vertices`, `Edges`, `Faces`) & Sculpt Mode
 1. **`Tab`** *(or `Ctrl+Tab` → `Edit Mode`)* — enter mesh geometry editing.
-2. **`1` / `2` / `3`** — native switch between Vertex (`1`), Edge (`2`), and Face (`3`) selection modes. NVDA announces the active mode, element count, and currently selected item.
-3. **Important — why `E` may grab the whole object (`Alt+A`):** on a newly created mesh (such as the default Cube), Blender selects **all geometry by default** when entering Edit Mode (all 8 vertices / 12 edges / 6 faces), and arrow navigation inspects elements without clearing that selection. Before moving or extruding a single face, edge, or vertex, press **`Alt+A`** first to deselect everything.
-4. **Arrows & `PageUp` / `PageDown`** — walk across vertices, edges, or faces step-by-step (announcing index, selection status, edge length, or face orientation).
-5. **`Space`** — toggle selection on the vertex, edge, or face at the 3D cursor (select one or multiple elements).
-6. **`E`** — grab the selected elements and move them with Arrows / `PageUp` / `PageDown` by the exact SI step (a face/edge moves via its constituent vertices, e.g., `1 face = 4 vertices`); press **`E`** again to commit. Use **`Shift+Arrows`** / **`Shift+PageUp/PageDown`** to nudge selected geometry directly by one SI step without entering grab mode.
-7. **`Shift+E`** — extrude a new vertex, edge, or face from the selection and immediately move it with Arrows; press **`E`** to commit.
-8. **Sculpt Mode (`Ctrl+Tab` → `Sculpt`):**
-   - **Arrows & `PageUp` / `PageDown`** glide the 3D stylus cursor across the mesh surface by the exact SI step, announcing the surface side/normal.
-   - **`Space`** applies a native sculpt brush dab at the 3D cursor location.
+2. **`1` / `2` / `3`** *(including Numpad)* — directly switch between Vertex (`1`), Edge (`2`), and Face (`3`) selection modes, snapping the 3D cursor to the nearest element and announcing counts, edge length, face orientation, and assigned material.
+3. **Arrows & `PageUp` / `PageDown`** — walk across vertices, edges, or faces step-by-step.
+4. **`E` (Single-Element or Explicit-Selection Grab):**
+   - Without prior manual `Space`/`A` selection, pressing **`E`** automatically grabs **only the vertex, edge, or face at the 3D cursor** (never accidentally moving the entire mesh).
+   - Move with Arrows / `PageUp` / `PageDown` (`+Shift` for `0.1×` fine step); `Alt+Arrows` rotates and `Alt+Shift+Arrows` scales a grabbed face/edge.
+   - Press **`E`** again to commit, update live object dimensions (`C`), and clear temporary auto-grab so you can walk straight to the next element.
+5. **`Space`, `A`, and `Alt+A` (Multi-Selection):**
+   - **`Space`** — toggle selection on the current element to move multiple elements together or assign materials / `L` part labels; **`A`** selects all, **`Alt+A`** deselects all.
+6. **`Shift+E`** — extrude a new face, edge, or vertex from the active/selected geometry and move it immediately with Arrows; press **`E`** to commit.
+7. **Native Sculpt Mode (`Ctrl+Tab` → `Sculpt`):**
+   - **Arrows & `PageUp` / `PageDown`** glide the 3D stylus along the mesh surface (`+Shift` for `0.1×` fine step).
+   - **`E`** presses or lifts the active native Blender brush (`Grab`, `Snake Hook`, `Crease`, `Smooth`, `Draw`, `Clay Strips`, `Inflate`, etc.) so stepping with Arrows drags a continuous native stroke across the surface; **`Shift+E`** toggles `NORMAL` (add) ↔ `INVERT` (subtract).
+   - **`Space`** applies a single brush dab at the 3D cursor; **`Shift+Space`** opens a menu of all native Blender Sculpt brushes (from `essentials_brushes-mesh_sculpt.blend`), `X/Y/Z` symmetry, `Dyntopo`, and `Voxel Remesh`.
+   - **`Alt+Shift+Left / Right`** adjusts native brush radius in SI units; **`Alt+Shift+Up / Down`** adjusts brush strength (`%`).
 
 ### In-RAM Mathematical 3D Shape Scanner (`V` & `Shift+V`)
 Reads evaluated object geometry directly from Blender's memory (with modifiers applied):
@@ -142,8 +148,22 @@ Reads evaluated object geometry directly from Blender's memory (with modifiers a
 - **`F10`** — render the active camera view and announce frame composition.
 - **`Shift+F10`** — align the active camera to your current 3D gaze first, then render and announce the frame.
 
-### Workspaces & Property Tabs (`Shift+P` / `P`)
-- Opens a unified menu to switch Blender Workspaces (`Layout`, `Modeling`, `Sculpting`, `Shading`, `Animation`, etc.) or jump straight to any Properties tab.
+### Editors, Workspaces & Property Tabs (`Shift+P` / `P`)
+- Opens a unified menu to switch directly to any native Blender editor (`3D Scene`, `Video Sequencer VSE`, `Shader Nodes`, `Geometry Nodes`, `Compositing Nodes`, `Dope Sheet`, `Graph Editor`, `NLA`), jump to any Properties tab, or switch Workspaces.
+
+### Video Sequencer (`SEQUENCE_EDITOR`), Node Editor, and Animation Editors
+- **Video Sequencer (`Shift+P` → `Видеоредактор VSE`):**
+  - **`Up` / `Down`** — cycle strips across timeline channels with `MM:SS.FF` timecode and duration readout.
+  - **`Left` / `Right`** — step playhead by `1` frame (`+Shift` jumps by `1` second); **`PageUp` / `PageDown`** — jump between cut boundaries.
+  - **`Shift+A`** — native Add Strip menu (`Movie`, `Sound`, `Image`, `Text`, `Color`, `Transition`); **`Space`** — Play/Pause preview.
+  - **`K` / `Shift+K`** — split strip at current frame (`SOFT` / `HARD`); **`E`** — grab strip to move in time (`Left/Right`) or across channels (`Up/Down`); **`Delete`** — delete strip; **`C`** — timeline summary.
+- **Node Editor (`Shift+P` → `Shader / Geometry / Compositing Nodes`):**
+  - **`Left` / `Right`** — walk nodes ordered along the graph; **`Up` / `Down`** — walk outputs and inputs of the active node with connection and value readout.
+  - **`E` / `Shift+E`** — pick wire from socket and connect to another node's socket without the mouse (`Shift+E` disconnects).
+  - **`Enter`** — edit unconnected input socket value; **`Shift+A`** — native Add Node menu; **`Delete`** — delete node; **`C`** — node tree summary.
+- **Animation Editors (`Shift+P` → `Dope Sheet / Graph Editor / NLA`):**
+  - **`Up` / `Down`** — cycle animated F-Curve channels (Blender 5.2 Layered Actions) or NLA strips; **`Left` / `Right`** — jump between keyframes (`+Shift` steps `1` frame).
+  - **`E`** — grab keyframe to shift frame (`Left/Right`) or value (`Up/Down`); **`Delete`** — delete keyframe; **`C`** — object animation summary.
 
 ---
 

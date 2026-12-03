@@ -6,6 +6,7 @@ __pycache__/
 # Build artifacts and compiled binaries (kept on the 'compiled' branch)
 *.exe
 *.dll
+!third_party/nvdaControllerClient64.dll
 *.o
 *.obj
 *.a
